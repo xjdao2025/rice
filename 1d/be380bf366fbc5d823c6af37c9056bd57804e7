@@ -1,0 +1,23 @@
+lib/rice/grains.ex
+  s_26f163ddb2b2b6::t_cb8cefd3568869 955-962,973-999
+lib/rice_web/api/node_json.ex
+  s_26f163ddb2b2b6::t_3fca4519be3191 56-59
+test/rice_web/api/admin/point_balance_read_test.exs
+  s_26f163ddb2b2b6::t_2bd6f86e16e035 19-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1dbe380bf366fbc5d823c6af37c9056bd57804e7",
+  "prompts": {},
+  "sessions": {
+    "s_26f163ddb2b2b6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1c4a6-b069-7d02-87ea-5530561f8d03",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
