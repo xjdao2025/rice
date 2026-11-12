@@ -1,0 +1,66 @@
+lib/rice_web/api/admin/point_controller.ex
+  s_26f163ddb2b2b6::t_fdcc31af87e7e0 1-2,6-70
+  s_26f163ddb2b2b6::t_eeec008d8cad67 3-5
+test/rice_web/api/point_account_controller_test.exs
+  s_26f163ddb2b2b6::t_1037b83b336bbf 1-78
+lib/rice_web/api/admin/auth.ex
+  s_26f163ddb2b2b6::t_0b74ad8be1f80b 42-43
+  s_26f163ddb2b2b6::t_eeec008d8cad67 39-41,44-47
+lib/rice_web/api/point_wallet_controller.ex
+  s_26f163ddb2b2b6::t_c35a8df8ec5ad5 47-50
+  s_26f163ddb2b2b6::t_87518bcb129cda 23-24,54-55,59,71
+docs/community-points-design.md
+  s_26f163ddb2b2b6::t_ca297b5a5f83b2 122,133,594,609
+  s_26f163ddb2b2b6::t_6c801e7a8ee0d2 153,155,157,159-162,207-209,214-215,217,219,221,252,262-264,267-268,272,276,278-287,289-299,334,338-339,382,400-407
+  s_26f163ddb2b2b6::t_f1263fea960129 410-438,449-450,452-460,462-466,468-472,475-493,504-517,520-535,537-543,547-548,553-558,561-582,584-593,595-601,604-608,610-617,625-634,636-639,641-643,645,648-651
+  s_26f163ddb2b2b6::t_9967ece0cc4bd1 288,461,500-502,518-519
+  s_26f163ddb2b2b6::t_c0b441daae98df 1,5,7,9-28,30-51,53-104,106,108,110,112,114-118,120-121,123-132,134-135,137,139,141,143,145-149,151,163-167,169-179,181-205,211-213,223-246,248-251,253-260,265-266,300-302,304-310,314,316,318,320-329,331-333,335-337,341,343,345-378,380-381,383-399,408-409
+  s_26f163ddb2b2b6::t_8fa3293ee12e31 3,180,312,448,544,652-745,747,749,751,753,755,757,759,761,763-805,807,809,811-926
+  s_26f163ddb2b2b6::t_d304e4988a39cd 52,206,210,261,270,274,330,439-447,451,467,473-474,494-499,503,536,545-546,549-552,559-560,583,602-603,618-624,635,640,644,646-647
+priv/repo/migrations/20261112090100_prepare_point_account_defaults.exs
+  s_26f163ddb2b2b6::t_7b91731aa9fd1a 1-38
+lib/rice_web/api/point_account_controller.ex
+  s_26f163ddb2b2b6::t_093070f7417006 1-36,41-119
+  s_26f163ddb2b2b6::t_b3e8a8d10c8011 37-40
+lib/rice/points/wallet_accounts.ex
+  s_26f163ddb2b2b6::t_15190ef02c1d3c 18-33,46-53
+  s_26f163ddb2b2b6::t_c868a2211dc761 54-55,57-71,77-107
+lib/rice/points/account.ex
+  s_26f163ddb2b2b6::t_7b91731aa9fd1a 8-10
+developer/point-integration/README.md
+  s_26f163ddb2b2b6::t_a06aa40940921c 5-6,26,47,351-372,374-407
+  s_26f163ddb2b2b6::t_0b74ad8be1f80b 373
+test/rice_web/api/admin/point_controller_test.exs
+  s_26f163ddb2b2b6::t_0b74ad8be1f80b 4,8,11-12
+  s_26f163ddb2b2b6::t_eeec008d8cad67 1-3,5-7,10,13-41
+  s_26f163ddb2b2b6::t_f35f2a470f43ce 9
+lib/rice_web/router.ex
+  s_26f163ddb2b2b6::t_0b74ad8be1f80b 171
+  s_26f163ddb2b2b6::t_093070f7417006 276-279
+  s_26f163ddb2b2b6::t_eeec008d8cad67 170,172-173
+  s_26f163ddb2b2b6::t_f7d6a13c044f43 174-175
+lib/rice/points/legacy_holds.ex
+  s_26f163ddb2b2b6::t_c7f4eb244fc5fe 156-160
+lib/rice/points/payments.ex
+  s_26f163ddb2b2b6::t_7d1d34a6e5da3b 235-238
+priv/repo/migrations/20261112090200_enable_multiple_point_accounts.exs
+  s_26f163ddb2b2b6::t_94e19096e192c0 1-16
+test/rice/points/multiple_accounts_test.exs
+  s_26f163ddb2b2b6::t_4b8fcf6ea1ad29 1-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3101a451e836c9b700fab87771ccd089c85dff10",
+  "prompts": {},
+  "sessions": {
+    "s_26f163ddb2b2b6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1c4a6-b069-7d02-87ea-5530561f8d03",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
