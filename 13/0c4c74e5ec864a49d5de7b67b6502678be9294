@@ -1,0 +1,20 @@
+test/rice_web/api/admin/point_balance_read_test.exs
+  s_26f163ddb2b2b6::t_5d154212255973 1-24,26-28
+  s_26f163ddb2b2b6::t_8780c59b3ac783 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "130c4c74e5ec864a49d5de7b67b6502678be9294",
+  "prompts": {},
+  "sessions": {
+    "s_26f163ddb2b2b6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1c4a6-b069-7d02-87ea-5530561f8d03",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
