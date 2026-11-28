@@ -1,0 +1,14 @@
+lib/rice_web/api/point_payment_controller.ex
+  h_b053bf74bef223 46-59,72-76,83-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0827ae1e5436a8944d3dfb80e0366a0f480e2bd8",
+  "prompts": {},
+  "humans": {
+    "h_b053bf74bef223": {
+      "author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
