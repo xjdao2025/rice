@@ -1,0 +1,39 @@
+config/config.exs
+  s_a07209c72284cc::t_c6271fe2e07b21 28,89
+lib/rice/oauth_posts.ex
+  s_a07209c72284cc::t_e4f7164cd18908 1-174
+lib/rice/oauth_provider.ex
+  s_a07209c72284cc::t_075c66f16533cb 1-282
+lib/rice/workers/prune_oauth_authorizations.ex
+  s_a07209c72284cc::t_8839ec51b2ea26 1-9
+lib/rice_web/api/oauth_controller.ex
+  s_a07209c72284cc::t_0f12e78bc84ed0 1-40
+lib/rice_web/api/oauth_post_controller.ex
+  s_a07209c72284cc::t_2252e680258b92 1-40
+lib/rice_web/router.ex
+  s_a07209c72284cc::t_d7904c6923298f 29-46
+priv/repo/migrations/20261130000000_create_oauth_provider.exs
+  s_a07209c72284cc::t_f2de2e13745932 1-30
+priv/repo/migrations/20261130001000_create_oauth_posts.exs
+  s_a07209c72284cc::t_b3c3aeccf51abe 1-20
+test/rice_web/api/oauth_controller_test.exs
+  s_a07209c72284cc::t_b7aad244309dd4 1-146
+test/rice_web/api/oauth_post_controller_test.exs
+  s_a07209c72284cc::t_28f7da1d9f2b7a 1-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa9a62df8dbb745de79c1baf2ad42e1f2ff41e22",
+  "prompts": {},
+  "sessions": {
+    "s_a07209c72284cc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21e0d-4a55-7f03-9a4c-5992a5bbc70c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
