@@ -43,16 +43,20 @@ defmodule RiceWeb.Api.PointPaymentController do
       conn
       |> put_resp_header("cache-control", "no-store")
       |> json(%{
-        data: %{
-          id: order.id,
-          status: Payments.status(order),
-          app_name: order.app_name,
-          payee_name: payee_name(payee),
-          point_code: point.code,
-          point_name: if(LegacyCutover.point_id() == point.id, do: "稻米", else: point.code),
-          amount: Integer.to_string(order.amount),
-          return_url: return_url(order)
-        }
+        data:
+          Map.merge(
+            %{
+              id: order.id,
+              status: Payments.status(order),
+              app_name: order.app_name,
+              payee_name: payee_name(payee),
+              point_code: point.code,
+              point_name: if(LegacyCutover.point_id() == point.id, do: "稻米", else: point.code),
+              amount: Integer.to_string(order.amount),
+              return_url: return_url(order)
+            },
+            payer_balances(order, conn.assigns.current_user.id)
+          )
       })
     else
       _ -> error(conn, :not_found)
@@ -65,10 +69,25 @@ defmodule RiceWeb.Api.PointPaymentController do
       conn
       |> put_resp_header("cache-control", "no-store")
       |> json(%{
-        data: %{id: order.id, status: Payments.status(order), return_url: return_url(order)}
+        data:
+          Map.merge(
+            %{id: order.id, status: Payments.status(order), return_url: return_url(order)},
+            payer_balances(order, conn.assigns.current_user.id)
+          )
       })
     else
       {:error, reason} -> error(conn, reason)
+    end
+  end
+
+  defp payer_balances(order, user_id) do
+    case Rice.Points.WalletAccounts.fetch(order.point_id, user_id) do
+      {:ok, account} ->
+        balance = Repo.get_by!(Rice.Points.Balance, account_id: account.id)
+        %{payer_available: to_string(balance.available), payer_held: to_string(balance.held)}
+
+      _ ->
+        %{payer_available: "0", payer_held: "0"}
     end
   end
 
