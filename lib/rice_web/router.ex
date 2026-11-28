@@ -26,6 +26,24 @@ defmodule RiceWeb.Router do
     plug :require_authenticated_user
   end
 
+  scope "/v1", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/posts", OAuthPostController, :create
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/requests", OAuthController, :prepare
+    post "/token", OAuthController, :token
+    get "/userinfo", OAuthController, :userinfo
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through [:api, :api_authenticated]
+    post "/consent", OAuthController, :consent
+    post "/decision", OAuthController, :decide
+  end
+
   # 管理端。令牌和 C 端完全分开 —— 两套 token 互相换不过去。
   pipeline :admin_api do
     plug :accepts, ["json"]

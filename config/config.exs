@@ -25,6 +25,7 @@ config :rice, Oban,
     # core 用 Hangfire 每分钟跑一次 ProposalEndJob
     {Oban.Plugins.Cron,
      crontab: [
+       {"17 * * * *", Rice.Workers.PruneOAuthAuthorizations},
        {"* * * * *", Rice.Workers.CloseProposals},
        {"* * * * *", Rice.Workers.ExpireTasks},
        {"* * * * *", Rice.Workers.StartEvents},
@@ -85,6 +86,7 @@ config :logger, :default_formatter,
   metadata: [:request_id]
 
 # Use Jason for JSON parsing in Phoenix
+config :phoenix, :filter_parameters, ~w(password token secret code verifier ticket request)
 config :phoenix, :json_library, Jason
 
 # Import environment specific config. This must remain at the bottom
