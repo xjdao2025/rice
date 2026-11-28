@@ -1,0 +1,31 @@
+lib/rice/admin/catalog.ex
+  s_26f163ddb2b2b6::t_dbe3983b3bccc3 79-94
+lib/rice/thumbs.ex
+  s_26f163ddb2b2b6::t_323f5290c75a69 51-75,123,136-152
+lib/rice_web/api/banner_controller.ex
+  s_26f163ddb2b2b6::t_95632745684f8c 6-25
+lib/rice_web/api/banner_json.ex
+  s_26f163ddb2b2b6::t_cb1bbcddf93b35 11-15
+lib/rice_web/api/password_controller.ex
+  s_26f163ddb2b2b6::t_58bd7c1a3bfbfb 31,33-35
+lib/rice_web/router.ex
+  s_26f163ddb2b2b6::t_776da4b80cec3e 86
+test/rice_web/api/banner_thumbnail_test.exs
+  s_26f163ddb2b2b6::t_8b80763b68d6f5 1-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "381c6afaeb840f245bdf0057af62bad477e0e194",
+  "prompts": {},
+  "sessions": {
+    "s_26f163ddb2b2b6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1c4a6-b069-7d02-87ea-5530561f8d03",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
