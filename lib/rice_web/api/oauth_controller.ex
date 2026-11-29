@@ -2,6 +2,17 @@ defmodule RiceWeb.Api.OAuthController do
   use RiceWeb, :controller
   alias Rice.OAuthProvider
 
+  def register(conn, %{"name" => name, "redirect_uri" => uri, "scopes" => scopes})
+      when is_binary(name) and byte_size(name) <= 160 and is_binary(uri) and
+             byte_size(uri) <= 2048 and is_list(scopes) and length(scopes) <= 3 do
+    respond(
+      conn,
+      OAuthProvider.register(String.trim(name), uri, scopes, conn.assigns.current_user.id)
+    )
+  end
+
+  def register(conn, _), do: respond(conn, {:error, :invalid_client_metadata})
+
   def prepare(conn, params), do: respond(conn, OAuthProvider.prepare(params))
 
   def consent(conn, params),

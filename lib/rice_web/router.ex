@@ -40,6 +40,7 @@ defmodule RiceWeb.Router do
 
   scope "/api/oauth", RiceWeb.Api do
     pipe_through [:api, :api_authenticated]
+    post "/clients", OAuthController, :register
     post "/consent", OAuthController, :consent
     post "/decision", OAuthController, :decide
   end

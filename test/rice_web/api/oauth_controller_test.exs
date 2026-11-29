@@ -28,6 +28,26 @@ defmodule RiceWeb.Api.OAuthControllerTest do
     }
   end
 
+  test "self registration requires login and binds credentials to the owner", ctx do
+    params = %{
+      name: "Reader",
+      redirect_uri: "https://reader.example/callback",
+      scopes: ["identity"]
+    }
+
+    build_conn() |> post("/api/oauth/clients", params) |> json_response(401)
+    ctx.auth |> post("/api/oauth/clients", %{params | scopes: ["admin"]}) |> json_response(400)
+
+    %{"client_id" => id, "client_secret" => secret} =
+      ctx.auth |> post("/api/oauth/clients", params) |> json_response(200)
+
+    %{rows: [[owner, hash]]} =
+      Rice.Repo.query!("SELECT owner_id, secret_hash FROM oauth_clients WHERE id = $1", [id])
+
+    assert owner == ctx.user.id
+    assert hash == :crypto.hash(:sha256, secret)
+  end
+
   test "authenticated consent, exchange, scoped userinfo and credential separation", ctx do
     p = ctx.params
     %{"request" => request} = build_conn() |> post("/api/oauth/requests", p) |> json_response(200)

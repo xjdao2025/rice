@@ -10,7 +10,7 @@ defmodule Rice.OAuthProvider do
   defp hash(s), do: :crypto.hash(:sha256, s)
   defp now, do: System.system_time(:second)
 
-  def register(name, redirect, scopes \\ @scopes) do
+  def register(name, redirect, scopes \\ @scopes, owner_id \\ nil) do
     uri = URI.parse(redirect)
 
     if name != "" and uri.scheme == "https" and is_binary(uri.host) and uri.host != "" and
@@ -21,7 +21,7 @@ defmodule Rice.OAuthProvider do
       secret = random()
 
       Repo.insert_all(@clients, [
-        %{id: id, secret_hash: hash(secret), name: name, redirect_uri: redirect, scopes: scopes}
+        %{id: id, owner_id: owner_id, secret_hash: hash(secret), name: name, redirect_uri: redirect, scopes: scopes}
       ])
 
       {:ok, %{client_id: id, client_secret: secret}}
