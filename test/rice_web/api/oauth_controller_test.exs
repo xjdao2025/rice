@@ -28,6 +28,35 @@ defmodule RiceWeb.Api.OAuthControllerTest do
     }
   end
 
+  test "only the registering owner can list, edit, rotate or disable a client", ctx do
+    {:ok, c} =
+      Provider.register("Owner app", ctx.params["redirect_uri"], ["identity"], ctx.user.id)
+
+    other = user_fixture()
+    assert {:ok, %{apps: []}} = Provider.list_owned(other.id)
+    assert {:ok, %{apps: [app]}} = Provider.list_owned(ctx.user.id)
+    refute Map.has_key?(app, :secret_hash)
+
+    edit = %{
+      "action" => "update",
+      "redirect_uri" => "https://merchant.example/new",
+      "scopes" => ["identity", "profile"]
+    }
+
+    for action <- [edit, %{"action" => "rotate"}, %{"action" => "disable"}] do
+      assert {:error, :unavailable_client} = Provider.manage(other.id, c.client_id, action)
+    end
+
+    assert {:ok, %{}} = Provider.manage(ctx.user.id, c.client_id, edit)
+
+    assert {:ok, %{client_secret: secret}} =
+             Provider.manage(ctx.user.id, c.client_id, %{"action" => "rotate"})
+
+    refute secret == c.client_secret
+    assert {:ok, %{}} = Provider.manage(ctx.user.id, c.client_id, %{"action" => "disable"})
+    assert {:error, :unavailable_client} = Provider.manage(ctx.user.id, c.client_id, edit)
+  end
+
   test "self registration requires login and binds credentials to the owner", ctx do
     params = %{
       name: "Reader",

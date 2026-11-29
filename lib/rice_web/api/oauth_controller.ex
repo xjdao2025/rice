@@ -13,6 +13,11 @@ defmodule RiceWeb.Api.OAuthController do
 
   def register(conn, _), do: respond(conn, {:error, :invalid_client_metadata})
 
+  def index(conn, _), do: respond(conn, OAuthProvider.list_owned(conn.assigns.current_user.id))
+
+  def manage(conn, %{"id" => id}),
+    do: respond(conn, OAuthProvider.manage(conn.assigns.current_user.id, id, conn.body_params))
+
   def prepare(conn, params), do: respond(conn, OAuthProvider.prepare(params))
 
   def consent(conn, params),

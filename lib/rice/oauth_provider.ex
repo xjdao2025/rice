@@ -11,17 +11,19 @@ defmodule Rice.OAuthProvider do
   defp now, do: System.system_time(:second)
 
   def register(name, redirect, scopes \\ @scopes, owner_id \\ nil) do
-    uri = URI.parse(redirect)
-
-    if name != "" and uri.scheme == "https" and is_binary(uri.host) and uri.host != "" and
-         is_nil(uri.fragment) and is_nil(uri.userinfo) and is_nil(uri.query) and
-         not String.match?(redirect, ~r/[[:space:]\\]/) and "identity" in scopes and
-         scopes -- (@scopes ++ ["posts:write"]) == [] do
+    if name != "" and valid_metadata?(redirect, scopes) do
       id = random()
       secret = random()
 
       Repo.insert_all(@clients, [
-        %{id: id, owner_id: owner_id, secret_hash: hash(secret), name: name, redirect_uri: redirect, scopes: scopes}
+        %{
+          id: id,
+          owner_id: owner_id,
+          secret_hash: hash(secret),
+          name: name,
+          redirect_uri: redirect,
+          scopes: scopes
+        }
       ])
 
       {:ok, %{client_id: id, client_secret: secret}}
@@ -29,6 +31,61 @@ defmodule Rice.OAuthProvider do
       {:error, :invalid_client_metadata}
     end
   end
+
+  defp valid_metadata?(redirect, scopes) do
+    uri = URI.parse(redirect)
+
+    uri.scheme == "https" and is_binary(uri.host) and uri.host != "" and
+      is_nil(uri.fragment) and is_nil(uri.userinfo) and is_nil(uri.query) and
+      not String.match?(redirect, ~r/[[:space:]\\]/) and "identity" in scopes and
+      scopes -- (@scopes ++ ["posts:write"]) == []
+  end
+
+  defp owned(owner), do: from(c in @clients, where: c.owner_id == ^owner)
+
+  def list_owned(owner) do
+    {:ok,
+     %{
+       apps:
+         Repo.all(
+           from(c in owned(owner),
+             order_by: [c.name, c.id],
+             select: map(c, [:id, :name, :active, :redirect_uri, :scopes])
+           )
+         )
+     }}
+  end
+
+  def manage(owner, id, %{"action" => "update", "redirect_uri" => uri, "scopes" => scopes})
+      when is_binary(uri) and byte_size(uri) <= 2048 and is_list(scopes) and length(scopes) <= 3 do
+    if valid_metadata?(uri, scopes) do
+      change_owned(owner, id, [redirect_uri: uri, scopes: scopes], %{})
+    else
+      {:error, :invalid_client_metadata}
+    end
+  end
+
+  def manage(owner, id, %{"action" => "rotate"}) do
+    secret = random()
+    change_owned(owner, id, [secret_hash: hash(secret)], %{client_id: id, client_secret: secret})
+  end
+
+  def manage(owner, id, %{"action" => "disable"}),
+    do: change_owned(owner, id, [active: false], %{})
+
+  def manage(_, _, _), do: {:error, :invalid_client_metadata}
+
+  defp change_owned(owner, id, changes, response) do
+    case Repo.update_all(from(c in owned(owner), where: c.id == ^id and c.active), set: changes) do
+      {1, _} -> {:ok, response}
+      _ -> {:error, :unavailable_client}
+    end
+  end
+
+  defp permits?(client, grant),
+    do:
+      client.redirect_uri == grant.redirect_uri and
+        String.split(grant.scope) -- client.scopes == []
 
   def prune_expired do
     # Keep consumed request identifiers until the encrypted request itself has expired.
@@ -93,7 +150,8 @@ defmodule Rice.OAuthProvider do
     with true <- valid?(request, 8192),
          {:ok, payload} <-
            Phoenix.Token.decrypt(RiceWeb.Endpoint, "oauth-request-v1", request, max_age: 600),
-         %{name: name} <- Repo.one(client(payload.client_id)) do
+         %{name: name} = c <- Repo.one(client(payload.client_id)),
+         true <- permits?(c, payload) do
       ticket = request
 
       Repo.insert_all(
@@ -144,7 +202,8 @@ defmodule Rice.OAuthProvider do
           from(g in grant(ticket, "consent"), where: g.user_id == ^user.id, lock: "FOR UPDATE")
         ) || Repo.rollback(:invalid_request)
 
-      Repo.one(client(g.client_id)) || Repo.rollback(:invalid_request)
+      c = Repo.one(client(g.client_id)) || Repo.rollback(:invalid_request)
+      permits?(c, g) || Repo.rollback(:invalid_request)
 
       query =
         if decision == "approve" do
@@ -193,13 +252,14 @@ defmodule Rice.OAuthProvider do
       }) do
     Repo.transaction(fn ->
       with true <- valid?(id, 128) and valid?(secret, 256),
-           %{secret_hash: expected} <- Repo.one(from(c in client(id), lock: "FOR SHARE")),
+           %{secret_hash: expected} = c <- Repo.one(from(c in client(id), lock: "FOR SHARE")),
            true <- Plug.Crypto.secure_compare(expected, hash(secret)) do
         with true <-
                valid?(code, 128) and valid?(verifier, 128) and
                  Regex.match?(~r/\A[A-Za-z0-9._~-]{43,128}\z/, verifier),
              %{client_id: ^id, redirect_uri: ^redirect} = g <-
                Repo.one(from(g in grant(code, "code"), lock: "FOR UPDATE")),
+             true <- permits?(c, g),
              true <-
                Plug.Crypto.secure_compare(
                  g.challenge,
@@ -227,7 +287,9 @@ defmodule Rice.OAuthProvider do
       Repo.one(
         from(g in exclude(grant(token, "token"), :select),
           join: c in @clients,
-          on: c.id == g.client_id and c.active,
+          on:
+            c.id == g.client_id and c.active and
+              fragment("string_to_array(?, ' ') <@ ?", g.scope, c.scopes),
           join: u in User,
           on: u.id == g.user_id and is_nil(u.disabled_at) and is_nil(u.deleted_at),
           select: %{
@@ -260,7 +322,9 @@ defmodule Rice.OAuthProvider do
       Repo.one(
         from(g in exclude(grant(token, "token"), :select),
           join: c in @clients,
-          on: c.id == g.client_id and c.active,
+          on:
+            c.id == g.client_id and c.active and
+              fragment("string_to_array(?, ' ') <@ ?", g.scope, c.scopes),
           join: u in User,
           on: u.id == g.user_id and is_nil(u.deleted_at) and is_nil(u.disabled_at),
           select: %{sub: u.id, handle: u.handle, scope: g.scope}
