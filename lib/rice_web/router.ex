@@ -18,8 +18,33 @@ defmodule RiceWeb.Router do
     plug :fetch_current_user
   end
 
+  pipeline :point_app_api do
+    plug :accepts, ["json"]
+  end
+
   pipeline :api_authenticated do
     plug :require_authenticated_user
+  end
+
+  scope "/v1", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/posts", OAuthPostController, :create
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/requests", OAuthController, :prepare
+    post "/token", OAuthController, :token
+    get "/userinfo", OAuthController, :userinfo
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through [:api, :api_authenticated]
+    get "/clients", OAuthController, :index
+    post "/clients/:id", OAuthController, :manage
+    post "/clients", OAuthController, :register
+    post "/consent", OAuthController, :consent
+    post "/decision", OAuthController, :decide
   end
 
   # 管理端。令牌和 C 端完全分开 —— 两套 token 互相换不过去。
@@ -226,9 +251,46 @@ defmodule RiceWeb.Router do
     post "/attachments", AttachmentController, :create
   end
 
+  scope "/v1", RiceWeb.Api do
+    pipe_through :point_app_api
+
+    post "/payment-intents", PointPaymentController, :create
+    get "/payment-intents/:id", PointPaymentController, :show
+  end
+
+  scope "/v1", RiceWeb.Api do
+    pipe_through [:api, :api_authenticated]
+
+    post "/points/:point_id/issuances", PointIssuanceController, :create
+    get "/points/:point_id/issuances/:id", PointIssuanceController, :show
+    post "/points/:point_id/issuances/:id/approval-code", PointIssuanceController, :approval_code
+    post "/points/:point_id/issuances/:id/approvals", PointIssuanceController, :approve
+
+    post "/points/:point_id/spend-proposals", PointSpendController, :create
+    get "/points/:point_id/spend-proposals/:id", PointSpendController, :show
+
+    post "/points/:point_id/spend-proposals/:id/approval-code",
+         PointSpendController,
+         :approval_code
+
+    post "/points/:point_id/spend-proposals/:id/approvals", PointSpendController, :approve
+  end
+
   # 需要登录的接口
   scope "/api", RiceWeb.Api do
     pipe_through [:api, :api_authenticated]
+
+    get "/point-wallets/:point_id/transactions", PointWalletTransferController, :index
+    post "/point-wallets/:point_id/transfers", PointWalletTransferController, :create
+
+    get "/payment-apps", PointPaymentAppController, :index
+    post "/payment-apps", PointPaymentAppController, :create
+    post "/payment-apps/:id/credential", PointPaymentAppController, :credential
+    post "/payment-apps/:id/rotate-credential", PointPaymentAppController, :rotate
+
+    get "/point-wallets", PointWalletController, :index
+    get "/point-checkout/:token", PointPaymentController, :checkout
+    post "/point-checkout/:token", PointPaymentController, :confirm
 
     delete "/session", SessionController, :delete
 
