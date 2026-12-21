@@ -21,6 +21,8 @@ defmodule Rice.Thumbs do
   @partitions 2
 
   @presets %{
+    "grid" => [width: 400, height: 400],
+    "icon" => [width: 96, height: 96, crop: :VIPS_INTERESTING_CENTRE],
     "feed" => [width: 800, height: 800],
     "full" => [width: 1600, height: 1600],
     "avatar" => [width: 256, height: 256, crop: :VIPS_INTERESTING_CENTRE]
@@ -48,14 +50,36 @@ defmodule Rice.Thumbs do
     end
   end
 
+  @doc "Fixed WebP sizes for avatars, node logos and image previews."
+  @spec preview(Rice.Files.Attachment.t(), pos_integer()) ::
+          {:ok, Path.t(), String.t()} | {:error, :not_found}
+  def preview(%{id: id} = attachment, width) when width in [96, 192, 400, 800] do
+    if Rice.Tsid.valid?(id) and previewable?(attachment) do
+      cached = Path.join([cache_root(), "previews", id, "#{width}.webp"])
+      opts = [width: width, height: width, size: :VIPS_SIZE_DOWN]
+      opts = if width < 400, do: Keyword.put(opts, :crop, :VIPS_INTERESTING_CENTRE), else: opts
+
+      if File.exists?(cached) do
+        {:ok, cached, "image/webp"}
+      else
+        GenServer.call(worker(id), {:render, {:attachment, attachment}, cached, opts}, 30_000)
+      end
+    else
+      {:error, :not_found}
+    end
+  end
+
+  def preview(_, _), do: {:error, :not_found}
+
   @banner_widths [400, 750]
 
   @spec banner_widths(Rice.Files.Attachment.t() | nil) :: [pos_integer()]
-  def banner_widths(%{storage_key: key, content_type: type})
-      when is_binary(key) and type in ["image/png", "image/jpeg", "image/webp"],
-      do: @banner_widths
+  def banner_widths(attachment), do: if(previewable?(attachment), do: @banner_widths, else: [])
 
-  def banner_widths(_), do: []
+  defp previewable?(%{storage_key: key, content_type: type}),
+    do: is_binary(key) and type in ["image/png", "image/jpeg", "image/webp"]
+
+  defp previewable?(_), do: false
 
   @spec banner(Rice.Files.Attachment.t(), pos_integer()) ::
           {:ok, Path.t(), String.t()} | {:error, :not_found}

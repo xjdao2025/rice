@@ -35,6 +35,44 @@ defmodule RiceWeb.ThumbControllerTest do
     %{blobs: blobs}
   end
 
+  test "small presets preserve feed aspect and crop icons", %{conn: conn} do
+    for {preset, size} <- [{"grid", {400, 300}}, {"icon", {96, 96}}] do
+      {:ok, thumb} = Image.new_from_buffer(get(conn, "/img/#{preset}/#{@did}/#{@jpeg}").resp_body)
+      assert {Image.width(thumb), Image.height(thumb)} == size
+    end
+  end
+
+  test "attachment previews only serve allowed raster sizes", %{conn: conn} do
+    previous = Application.fetch_env!(:rice, :storage)
+    Application.put_env(:rice, :storage, Rice.Files.Storage.Local)
+    on_exit(fn -> Application.put_env(:rice, :storage, previous) end)
+    {:ok, image} = Operation.black(800, 600)
+    {:ok, png} = Image.write_to_buffer(image, ".png")
+
+    create = fn bytes ->
+      Rice.Files.create_attachment(
+        bytes,
+        %{kind: "image", filename: "logo.png", content_type: "image/png"},
+        nil
+      )
+    end
+
+    {:ok, file} = create.(png)
+
+    for {w, h} <- [{96, 96}, {192, 192}, {400, 300}, {800, 600}] do
+      url = "/api/attachments/#{file.id}/preview/#{w}.webp"
+      result = get(conn, url)
+      assert get_resp_header(result, "content-type") == ["image/webp"]
+      {:ok, thumb} = Image.new_from_buffer(response(result, 200))
+      assert {Image.width(thumb), Image.height(thumb)} == {w, h}
+      assert response(get(conn, url), 200) == result.resp_body
+    end
+
+    assert get(conn, "/api/attachments/#{file.id}/preview/999.webp").status == 404
+    {:ok, bad} = create.("not an image")
+    assert get(conn, "/api/attachments/#{bad.id}/preview/96.webp").status == 404
+  end
+
   test "按档位缩成 WebP,长缓存", %{conn: conn} do
     conn = get(conn, "/img/feed/#{@did}/#{@jpeg}")
 

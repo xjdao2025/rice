@@ -14,6 +14,24 @@ defmodule RiceWeb.Api.AttachmentController do
 
   action_fallback RiceWeb.Api.FallbackController
 
+  def preview(conn, %{"id" => id, "variant" => variant})
+      when variant in ["96.webp", "192.webp", "400.webp", "800.webp"] do
+    with true <- Rice.Tsid.valid?(id),
+         {:ok, attachment} <- Files.fetch_attachment(id),
+         {width, ".webp"} = Integer.parse(variant),
+         {:ok, path, type} <- Rice.Thumbs.preview(attachment, width) do
+      conn
+      |> put_resp_content_type(type, nil)
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("cache-control", "public, max-age=604800")
+      |> send_file(200, path)
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def preview(_, _), do: {:error, :not_found}
+
   @doc "上传。需要登录;大小上限 20MB,content-type 走白名单。"
   def create(conn, %{"file" => %Plug.Upload{} = upload} = params) do
     kind = if params["kind"] in ["file"], do: "file", else: "image"
