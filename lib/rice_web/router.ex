@@ -18,8 +18,33 @@ defmodule RiceWeb.Router do
     plug :fetch_current_user
   end
 
+  pipeline :point_app_api do
+    plug :accepts, ["json"]
+  end
+
   pipeline :api_authenticated do
     plug :require_authenticated_user
+  end
+
+  scope "/v1", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/posts", OAuthPostController, :create
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through :point_app_api
+    post "/requests", OAuthController, :prepare
+    post "/token", OAuthController, :token
+    get "/userinfo", OAuthController, :userinfo
+  end
+
+  scope "/api/oauth", RiceWeb.Api do
+    pipe_through [:api, :api_authenticated]
+    get "/clients", OAuthController, :index
+    post "/clients/:id", OAuthController, :manage
+    post "/clients", OAuthController, :register
+    post "/consent", OAuthController, :consent
+    post "/decision", OAuthController, :decide
   end
 
   # 管理端。令牌和 C 端完全分开 —— 两套 token 互相换不过去。
@@ -46,6 +71,7 @@ defmodule RiceWeb.Router do
     # /callback is the redirect_uri registered with the Semi OAuth app.
     get "/login", SemiAuthController, :login
     get "/callback", SemiAuthController, :callback
+    post "/callback", SemiAuthController, :recover
     get "/logout", SemiAuthController, :logout
     get "/auth/semi/login", SemiAuthController, :login
     get "/auth/semi/callback", SemiAuthController, :callback
@@ -79,6 +105,7 @@ defmodule RiceWeb.Router do
     get "/settings/foundation", SettingsController, :foundation
 
     # 期 2:附件读取(公开)。上传在下面的认证段里。
+    get "/attachments/:id/banner/:variant", BannerController, :thumbnail
     get "/attachments/:id", AttachmentController, :show
     get "/v1/file/download", LegacyAttachmentController, :show
 
@@ -163,6 +190,12 @@ defmodule RiceWeb.Router do
     get "/templates", TemplateController, :index
   end
 
+  scope "/api/admin", RiceWeb.Api.Admin do
+    pipe_through [:admin_api, :admin_authenticated]
+    get "/points", PointController, :index
+    post "/points", PointController, :create
+  end
+
   # 运营内容:四种资源同构,共用 CatalogController,资源类型走 assigns 传 ——
   # 不从 URL 参数推,免得把用户输入喂给 String.to_existing_atom/1。
   scope "/api/admin", RiceWeb.Api.Admin do
@@ -226,9 +259,56 @@ defmodule RiceWeb.Router do
     post "/attachments", AttachmentController, :create
   end
 
+  scope "/v1", RiceWeb.Api do
+    pipe_through :point_app_api
+
+    post "/faucet-apps/:id/claims", FaucetController, :claim
+    post "/payment-intents", PointPaymentController, :create
+    get "/payment-intents/:id", PointPaymentController, :show
+  end
+
+  scope "/v1", RiceWeb.Api do
+    pipe_through [:api, :api_authenticated]
+
+    post "/points/:point_id/issuances", PointIssuanceController, :create
+    get "/points/:point_id/issuances/:id", PointIssuanceController, :show
+    post "/points/:point_id/issuances/:id/approval-code", PointIssuanceController, :approval_code
+    post "/points/:point_id/issuances/:id/approvals", PointIssuanceController, :approve
+
+    post "/points/:point_id/spend-proposals", PointSpendController, :create
+    get "/points/:point_id/spend-proposals/:id", PointSpendController, :show
+
+    post "/points/:point_id/spend-proposals/:id/approval-code",
+         PointSpendController,
+         :approval_code
+
+    post "/points/:point_id/spend-proposals/:id/approvals", PointSpendController, :approve
+  end
+
   # 需要登录的接口
   scope "/api", RiceWeb.Api do
     pipe_through [:api, :api_authenticated]
+
+    get "/point-wallets/:point_id/transactions", PointWalletTransferController, :index
+    post "/point-wallets/:point_id/transfers", PointWalletTransferController, :create
+
+    get "/faucet-apps", FaucetController, :index
+    post "/faucet-apps", FaucetController, :create
+    post "/faucet-apps/:id/rotate", FaucetController, :rotate
+    post "/faucet-apps/:id/pause", FaucetController, :pause
+
+    get "/payment-apps", PointPaymentAppController, :index
+    post "/payment-apps", PointPaymentAppController, :create
+    post "/payment-apps/:id/credential", PointPaymentAppController, :credential
+    post "/payment-apps/:id/rotate-credential", PointPaymentAppController, :rotate
+
+    get "/point-accounts", PointAccountController, :index
+    post "/point-accounts", PointAccountController, :create
+    patch "/point-accounts/:id", PointAccountController, :update
+    put "/point-account-defaults/:point_id", PointAccountController, :default
+    get "/point-wallets", PointWalletController, :index
+    get "/point-checkout/:token", PointPaymentController, :checkout
+    post "/point-checkout/:token", PointPaymentController, :confirm
 
     delete "/session", SessionController, :delete
 

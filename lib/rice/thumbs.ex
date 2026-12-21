@@ -48,6 +48,31 @@ defmodule Rice.Thumbs do
     end
   end
 
+  @banner_widths [400, 750]
+
+  @spec banner_widths(Rice.Files.Attachment.t() | nil) :: [pos_integer()]
+  def banner_widths(%{storage_key: key, content_type: type})
+      when is_binary(key) and type in ["image/png", "image/jpeg", "image/webp"],
+      do: @banner_widths
+
+  def banner_widths(_), do: []
+
+  @spec banner(Rice.Files.Attachment.t(), pos_integer()) ::
+          {:ok, Path.t(), String.t()} | {:error, :not_found}
+  def banner(%{id: id} = attachment, width) do
+    if width in banner_widths(attachment) and Rice.Tsid.valid?(id) do
+      cached = Path.join([cache_root(), "banners", id, "#{width}.webp"])
+
+      GenServer.call(
+        worker(id),
+        {:render, {:attachment, attachment}, cached, [width: width]},
+        30_000
+      )
+    else
+      {:error, :not_found}
+    end
+  end
+
   @doc "把已有的帖子图片预先缩好(上线时跑一次)。返回 `%{ok: n, skipped: n}`。"
   @spec warm(String.t()) :: %{ok: non_neg_integer(), skipped: non_neg_integer()}
   def warm(preset \\ "feed") do
@@ -95,7 +120,7 @@ defmodule Rice.Thumbs do
     # 先写临时文件再改名:别的请求永远读不到写了一半的图。扩展名决定编码器。
     tmp = Path.join(Path.dirname(cached), ".#{System.unique_integer([:positive])}.webp")
 
-    with {:ok, image} <- Operation.thumbnail(source, width, [size: :VIPS_SIZE_DOWN] ++ opts),
+    with {:ok, image} <- thumbnail(source, width, opts),
          :ok <- File.mkdir_p(Path.dirname(cached)),
          :ok <- Image.write_to_file(image, tmp <> "[Q=75,strip]"),
          :ok <- File.rename(tmp, cached) do
@@ -107,6 +132,23 @@ defmodule Rice.Thumbs do
         {:error, :not_found}
     end
   end
+
+  defp thumbnail({:attachment, attachment}, width, opts) do
+    with {:ok, bytes} <- Rice.Files.read(attachment),
+         true <- raster?(bytes) do
+      Operation.thumbnail_buffer(bytes, width, opts)
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp thumbnail(path, width, opts),
+    do: Operation.thumbnail(path, width, [size: :VIPS_SIZE_DOWN] ++ opts)
+
+  defp raster?(<<137, "PNG", 13, 10, 26, 10, _::binary>>), do: true
+  defp raster?(<<255, 216, 255, _::binary>>), do: true
+  defp raster?(<<"RIFF", _::32, "WEBP", _::binary>>), do: true
+  defp raster?(_), do: false
 
   defp head(path) do
     case File.open(path, [:read, :binary], &IO.binread(&1, 4)) do

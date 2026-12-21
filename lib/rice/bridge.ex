@@ -195,6 +195,49 @@ defmodule Rice.Bridge do
     end
   end
 
+  @doc "Restore a mirrored binding after fresh Semi authentication and explicit user confirmation."
+  @spec recover_test_link(String.t(), String.t(), String.t()) ::
+          {:ok, :restored} | {:error, term()}
+  def recover_test_link(sub, did, password)
+      when is_binary(password) and byte_size(password) in 8..128 do
+    if test_recovery_enabled?() do
+      Rice.Repo.transaction(fn ->
+        Accounts.lock_pds_identity(did)
+
+        with %{did: ^did} = link <- Accounts.get_link_by_sub(sub),
+             %Accounts.User{} = user <- Accounts.get_user_by_did(did),
+             :ok <- Accounts.require_active_user(user.id),
+             {:error, :decrypt_failed} <- Vault.decrypt(link.account_password_ciphertext) do
+          # Commit the encrypted replacement only if the test PDS accepted the change.
+          link
+          |> Ecto.Changeset.change(account_password_ciphertext: Vault.encrypt(password))
+          |> Rice.Repo.update!()
+
+          {:ok, _} = Accounts.revoke_all_tokens(user)
+
+          case pds().update_account_password(did, password) do
+            :ok -> :restored
+            {:error, _} -> Rice.Repo.rollback(:pds_reset_failed)
+          end
+        else
+          _ -> Rice.Repo.rollback(:binding_changed)
+        end
+      end)
+    else
+      {:error, :unavailable}
+    end
+  end
+
+  def recover_test_link(_, _, _), do: {:error, :weak_password}
+
+  @spec test_recovery_enabled?() :: boolean()
+  def test_recovery_enabled? do
+    cfg = Application.fetch_env!(:rice, :pds)
+
+    cfg[:base_url] == "https://web5.xjdao.net" and cfg[:public_url] == cfg[:base_url] and
+      Application.fetch_env!(:rice, :semi)[:redirect_uri] == "https://xjdao.net/callback"
+  end
+
   defp login_existing(link, userinfo) do
     {:ok, result} =
       Rice.Repo.transaction(fn ->

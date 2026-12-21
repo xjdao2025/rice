@@ -32,7 +32,10 @@ defmodule RiceWeb.SemiAuthController do
   end
 
   def login(conn, params) do
-    conn = put_session(conn, :semi_return_to, return_to(params["returnTo"]))
+    conn =
+      conn
+      |> delete_session(:semi_recovery)
+      |> put_session(:semi_return_to, return_to(params["returnTo"]))
 
     if SemiOAuth.configured?() do
       verifier = SemiOAuth.gen_code_verifier()
@@ -83,22 +86,68 @@ defmodule RiceWeb.SemiAuthController do
 
   defp complete_login(conn, code, verifier) do
     with {:ok, tokens} <- SemiOAuth.exchange_code(code, verifier),
-         {:ok, user} <- SemiOAuth.fetch_userinfo(tokens["access_token"]),
-         {:ok, atproto} <- Rice.Bridge.session_for(user) do
-      # Hand the minted PDS session to the front-end via a one-time ticket and
-      # redirect there so the user lands logged in. rice's own session is also
-      # set (a debug view at rice.together.li/), but the destination is the app.
-      ticket = Rice.Handoff.put(handoff_payload(atproto))
-      target = handoff_url(conn, %{ticket: ticket})
+         {:ok, user} <- SemiOAuth.fetch_userinfo(tokens["access_token"]) do
+      case Rice.Bridge.session_for(user) do
+        {:ok, identity} -> finish_login(conn, user, identity)
+        {:error, {:login, :decrypt_failed}} -> offer_recovery(conn, user)
+        _ -> login_error(conn, "Semi 登录暂时失败，请稍后重试。")
+      end
+    else
+      _ -> login_error(conn, "Semi 登录暂时失败，请稍后重试。")
+    end
+  end
+
+  defp finish_login(conn, user, atproto) do
+    # Hand the minted PDS session to the front-end via a one-time ticket and
+    # redirect there so the user lands logged in. rice's own session is also
+    # set (a debug view at rice.together.li/), but the destination is the app.
+    ticket = Rice.Handoff.put(handoff_payload(atproto))
+    target = handoff_url(conn, %{ticket: ticket})
+
+    conn
+    |> reset_pkce()
+    |> put_session(:semi_user, Map.take(user, semi_display_keys()))
+    |> put_session(:atproto, %{"did" => atproto.did, "handle" => atproto.handle})
+    |> redirect(external: target)
+  end
+
+  defp offer_recovery(conn, user) do
+    with true <- Rice.Bridge.test_recovery_enabled?(),
+         %{did: did, handle: handle} <- Rice.Accounts.get_link_by_sub(user["sub"]) do
+      proof = %{
+        user: Map.take(user, semi_display_keys()),
+        did: did,
+        until: System.system_time(:second) + 300
+      }
 
       conn
-      |> reset_pkce()
-      |> put_session(:semi_user, Map.take(user, semi_display_keys()))
-      |> put_session(:atproto, %{"did" => atproto.did, "handle" => atproto.handle})
-      |> redirect(external: target)
+      |> delete_session(:semi_pkce_verifier)
+      |> delete_session(:semi_oauth_state)
+      |> put_session(:semi_recovery, proof)
+      |> put_resp_header("cache-control", "no-store")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> html("""
+      <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+      <title>恢复测试站登录</title><main><h1>恢复测试站登录</h1>
+      <p>已通过 Semi 验证。请为 #{Plug.HTML.html_escape(handle)} 设置新的 xjdao.net 测试站密码，以恢复原账号并继续登录。
+      确认后旧测试站密码和已有 Rice 登录令牌将失效。</p>
+      <form method="post" action="/callback"><input type="hidden" name="_csrf_token" value="#{get_csrf_token()}">
+      <label>新的测试站密码 <input required minlength="8" maxlength="128" type="password" name="password" autocomplete="new-password"></label>
+      <button>确认更新并继续登录</button></form><a href="/login">取消</a></main></html>
+      """)
     else
-      {:error, _reason} ->
-        login_error(conn, "Semi 登录暂时失败，请稍后重试。")
+      _ -> login_error(conn, "历史绑定需要恢复，请联系管理员。")
+    end
+  end
+
+  def recover(conn, params) do
+    with %{user: user, did: did, until: until} <- get_session(conn, :semi_recovery),
+         true <- until > System.system_time(:second),
+         {:ok, :restored} <- Rice.Bridge.recover_test_link(user["sub"], did, params["password"]),
+         {:ok, identity} <- Rice.Bridge.session_for(user) do
+      finish_login(conn, user, identity)
+    else
+      _ -> login_error(conn, "绑定恢复未完成，请重新使用 Semi 登录。")
     end
   end
 
@@ -163,6 +212,7 @@ defmodule RiceWeb.SemiAuthController do
     conn
     |> delete_session(:semi_pkce_verifier)
     |> delete_session(:semi_oauth_state)
+    |> delete_session(:semi_recovery)
     |> delete_session(:semi_return_to)
   end
 

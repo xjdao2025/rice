@@ -76,6 +76,22 @@ defmodule Rice.Admin.Catalog do
     end)
   end
 
+  defp persist(changeset, :banners, operation) do
+    image_id = Ecto.Changeset.get_change(changeset, :image_id)
+
+    with true <- changeset.valid? and is_binary(image_id),
+         {:ok, image} <- Rice.Files.fetch_attachment(image_id),
+         false <-
+           Enum.all?(
+             Rice.Thumbs.banner_widths(image),
+             &match?({:ok, _, _}, Rice.Thumbs.banner(image, &1))
+           ) do
+      {:error, Ecto.Changeset.add_error(changeset, :image_id, "轮播缩略图生成失败，请检查图片后重试")}
+    else
+      _ -> apply(Repo, operation, [changeset])
+    end
+  end
+
   defp persist(changeset, _kind, operation), do: apply(Repo, operation, [changeset])
 
   @spec delete(kind(), String.t()) :: {:ok, item()} | {:error, :not_found | Ecto.Changeset.t()}

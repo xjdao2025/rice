@@ -1,5 +1,26 @@
 import Config
 
+if raw = System.get_env("POINT_ISSUANCE_PROPOSERS") do
+  proposers = Jason.decode!(raw)
+
+  valid_id? = fn id ->
+    is_binary(id) and Regex.match?(~r/^[0-9a-z]{13}$/, id)
+  end
+
+  unless is_map(proposers) and
+           Enum.all?(proposers, fn {point_id, users} ->
+             valid_id?.(point_id) and is_list(users) and Enum.all?(users, valid_id?)
+           end) do
+    raise "POINT_ISSUANCE_PROPOSERS must map Point IDs to lists of user IDs"
+  end
+
+  config :rice, :point_issuance_proposers, proposers
+end
+
+if origin = System.get_env("POINT_CHECKOUT_ORIGIN") do
+  config :rice, :point_checkout_origin, origin
+end
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -157,24 +178,15 @@ if config_env() == :prod do
     endpoint:
       System.get_env("ALIYUN_GREEN_ENDPOINT") || "https://green-cip.cn-hangzhou.aliyuncs.com"
 
-  config :rice, Rice.Notifications.Smtp,
-    sender_name: System.get_env("SMTP_SENDER_NAME") || "乡建DAO",
-    sender_address: System.get_env("SMTP_SENDER_ADDRESS") || "no-reply@xjdao.xyz"
+  config :rice, Rice.Notifications.Email,
+    sender_name: "乡建DAO",
+    sender_address: System.get_env("RESEND_FROM") || "xj@app.sola.day"
 
-  if (smtp_relay = System.get_env("SMTP_RELAY")) not in [nil, ""] do
-    config :rice, Rice.Mailer,
-      adapter: Swoosh.Adapters.SMTP,
-      relay: smtp_relay,
-      port: String.to_integer(System.get_env("SMTP_PORT") || "587"),
-      username: System.get_env("SMTP_USERNAME"),
-      password: System.get_env("SMTP_PASSWORD"),
-      # StartTls,和 core 的 SecureSocketOptions 默认值一致
-      tls: :always,
-      auth: :always,
-      retries: 1
+  config :rice, Rice.Mailer,
+    adapter: Swoosh.Adapters.Resend,
+    api_key: System.get_env("RESEND_API_KEY")
 
-    config :swoosh, :api_client, Swoosh.ApiClient.Req
-  end
+  config :swoosh, :api_client, Swoosh.ApiClient.Req
 
   # Oban 在生产默认**完全关闭**(不起队列、不起插件 = 不碰数据库),要等
   # priv/repo/migrations 里的 oban 迁移在目标库跑过之后,再设 OBAN_ENABLED=true 打开。

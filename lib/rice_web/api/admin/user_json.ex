@@ -23,7 +23,7 @@ defmodule RiceWeb.Api.Admin.UserJSON do
       nickname: user.nickname,
       bio: user.bio,
       avatar: AttachmentJSON.embed(user.avatar),
-      grain_balance: user.grain_balance,
+      grain_balance: elem(Rice.Grains.balances(user), 0),
       node_grain_balance: Map.get(grains, user.id, 0),
       node_member: user.node_member,
       can_publish_tasks: user.can_publish_tasks,

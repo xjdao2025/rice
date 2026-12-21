@@ -52,13 +52,21 @@ defmodule Rice.Community do
   def node_grain_balances([]), do: %{}
 
   def node_grain_balances(user_ids) do
-    from(n in Node,
-      where: n.user_id in ^user_ids,
-      group_by: n.user_id,
-      select: {n.user_id, sum(n.grain_balance)}
-    )
-    |> Repo.all()
-    |> Map.new(fn {user_id, total} -> {user_id, grain_sum(total)} end)
+    if Rice.Points.LegacyCutover.point_id() do
+      Repo.all(from n in Node, where: n.user_id in ^user_ids)
+      |> Enum.reduce(%{}, fn node, totals ->
+        {available, _} = Rice.Grains.balances(node)
+        Map.update(totals, node.user_id, available, &(&1 + available))
+      end)
+    else
+      from(n in Node,
+        where: n.user_id in ^user_ids,
+        group_by: n.user_id,
+        select: {n.user_id, sum(n.grain_balance)}
+      )
+      |> Repo.all()
+      |> Map.new(fn {user_id, total} -> {user_id, grain_sum(total)} end)
+    end
   end
 
   defp grain_sum(nil), do: 0
