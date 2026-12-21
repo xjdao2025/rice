@@ -93,6 +93,7 @@ defmodule Rice.Accounts do
         attrs = %{
           did: did,
           handle: handle,
+          phone: Map.get(identity, :phone),
           nickname: Map.get(identity, :nickname) || default_nickname(handle)
         }
 
@@ -968,7 +969,12 @@ defmodule Rice.Accounts do
 
         with :ok <- require_active_user(user.id),
              :ok <- pds().update_account_password(user.did, new_password) do
-          Repo.update_all(from(l in SemiLink, where: l.did == ^user.did),
+          Repo.update_all(
+            from(l in SemiLink,
+              where:
+                l.did == ^user.did and
+                  l.account_password_ciphertext != ^SemiLink.local_session_marker()
+            ),
             set: [
               account_password_ciphertext: Rice.Vault.encrypt(new_password),
               updated_at: DateTime.utc_now()
