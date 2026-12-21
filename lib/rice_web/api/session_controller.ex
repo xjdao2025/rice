@@ -36,6 +36,21 @@ defmodule RiceWeb.Api.SessionController do
     |> json(%{error: "InvalidLoginRequest", errors: %{detail: "请输入账号和密码。"}})
   end
 
+  def email(conn, _) do
+    conn = put_resp_header(conn, "cache-control", "no-store")
+
+    case Accounts.login_email(conn.body_params["email"], conn.body_params["code"]) do
+      {:ok, result} ->
+        conn |> put_view(json: RiceWeb.Api.SessionJSON) |> render(:show, result)
+
+      {:error, :login_unavailable} ->
+        conn |> put_status(503) |> json(%{errors: %{detail: "登录服务暂时不可用，请使用密码登录。"}})
+
+      _ ->
+        conn |> put_status(401) |> json(%{errors: %{detail: "邮箱或验证码有误，或验证码已失效。"}})
+    end
+  end
+
   def delete(conn, _params) do
     if token = conn.assigns[:current_token], do: Accounts.revoke_session_token(token)
     send_resp(conn, :no_content, "")

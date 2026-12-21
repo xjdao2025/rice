@@ -53,6 +53,9 @@ defmodule RiceWeb.Api.VerificationCodeController do
   defp target_for("sms", params),
     do: Accounts.phone_target(params["phone_region"] || "86", params["phone"] || "")
 
+  defp target_for("email", %{"purpose" => "login", "email" => email}) when is_binary(email),
+    do: String.downcase(String.trim(email))
+
   defp target_for("email", params), do: params["email"] || ""
   defp target_for(_, _), do: ""
 end

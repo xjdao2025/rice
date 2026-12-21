@@ -8,6 +8,50 @@ defmodule Rice.PDS do
   """
   @behaviour Rice.PDS.Api
 
+  defp email_login_config do
+    secret =
+      Application.get_env(:rice, :email_login_secret, System.get_env("RICE_EMAIL_LOGIN_SECRET"))
+
+    url =
+      Application.get_env(
+        :rice,
+        :email_login_url,
+        System.get_env("RICE_EMAIL_LOGIN_PDS_URL") || base_url()
+      )
+
+    if is_binary(secret) and byte_size(secret) >= 64 and is_binary(url) and
+         Regex.match?(~r|\Ahttp://127[.]0[.]0[.]1:[0-9]{1,5}\z|, url),
+       do: {secret, url}
+  end
+
+  @spec email_login_enabled?() :: boolean()
+  def email_login_enabled? do
+    mailer = Rice.Notifications.impl()
+
+    email_login_config() != nil and mailer != Rice.Notifications.Log and
+      (mailer != Rice.Notifications.Dispatcher or
+         Rice.Notifications.Dispatcher.available?("email"))
+  end
+
+  @impl true
+  @spec create_email_session(String.t()) :: {:ok, map()} | {:error, :login_unavailable}
+  def create_email_session(did) do
+    with {secret, url} <- email_login_config(),
+         proof = Phoenix.Token.sign(secret, "rice-email-login-v1", did),
+         {:ok, %{status: 200, body: %{"did" => ^did} = session}} <-
+           Req.post(url <> "/internal/rice-email-session",
+             auth: {:bearer, proof},
+             json: %{},
+             redirect: false,
+             retry: false,
+             receive_timeout: 5000
+           ) do
+      {:ok, session}
+    else
+      _ -> {:error, :login_unavailable}
+    end
+  end
+
   @doc "com.atproto.server.createSession — {identifier, password} → session."
   @impl true
   def create_session(identifier, password) do

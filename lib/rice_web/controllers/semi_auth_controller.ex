@@ -24,6 +24,7 @@ defmodule RiceWeb.SemiAuthController do
     conn
     |> put_resp_header("cache-control", "no-store")
     |> json(%{
+      email_otp_enabled: Rice.PDS.email_login_enabled?(),
       semi_enabled: SemiOAuth.configured?(),
       verification_mode: if(mock?, do: "log", else: "live"),
       registration_channels: channels,

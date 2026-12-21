@@ -321,6 +321,28 @@ defmodule Rice.Accounts do
   同一联系方式 60 秒一条、每天封顶。
   """
   @spec send_verification_code(String.t(), String.t(), String.t()) :: send_code_result()
+  def send_verification_code("email", target, "login") when is_binary(target) do
+    email = String.downcase(String.trim(target))
+
+    cond do
+      not valid_target?("email", email) ->
+        {:error, :invalid_target}
+
+      not Rice.PDS.email_login_enabled?() ->
+        {:error, :channel_not_configured}
+
+      true ->
+        # Unknown addresses get the same cooldown and response without delivery.
+        purpose =
+          case email_user(email) do
+            nil -> "login:none"
+            user -> "login:" <> user.id
+          end
+
+        issue_verification_code("email", email, purpose)
+    end
+  end
+
   def send_verification_code(channel, target, purpose) do
     with :ok <- validate_code_request(channel, target, purpose) do
       issue_verification_code(channel, target, purpose)
@@ -384,12 +406,32 @@ defmodule Rice.Accounts do
              if verification_retry_after(channel, target) > 0 or over_quota?(channel, target),
                do: Repo.rollback(:too_many_requests)
 
-             case Repo.insert(VerificationCode.build(channel, target, purpose, code)) do
+             record = VerificationCode.build(channel, target, purpose, code)
+
+             record =
+               if String.starts_with?(purpose, "login:") do
+                 now = DateTime.utc_now()
+
+                 Repo.update_all(
+                   from(c in VerificationCode,
+                     where:
+                       c.channel == "email" and c.target == ^target and like(c.purpose, "login:%") and
+                         is_nil(c.consumed_at)
+                   ),
+                   set: [consumed_at: now]
+                 )
+
+                 Ecto.Changeset.put_change(record, :expires_at, DateTime.add(now, 5, :minute))
+               else
+                 record
+               end
+
+             case Repo.insert(record) do
                {:ok, record} -> record
                {:error, reason} -> Repo.rollback(reason)
              end
            end) do
-      case deliver(channel, target, code) do
+      case deliver(channel, target, code, purpose) do
         :ok ->
           {:ok, record}
 
@@ -456,7 +498,13 @@ defmodule Rice.Accounts do
     end
   end
 
-  defp deliver("sms", target, code) do
+  defp deliver("email", _, _, "login:none"), do: :ok
+
+  defp deliver("email", target, code, "login:" <> _) do
+    Notifications.send_email(target, "乡建DAO 登录验证码", "登录验证码 #{code}，5 分钟内有效。请勿转发给他人。")
+  end
+
+  defp deliver("sms", target, code, _) do
     {region, phone} = split_phone(target)
 
     Notifications.send_sms(
@@ -466,7 +514,7 @@ defmodule Rice.Accounts do
     )
   end
 
-  defp deliver("email", target, code) do
+  defp deliver("email", target, code, _) do
     Notifications.send_email(
       target,
       "乡建DAO 验证码",
@@ -638,6 +686,57 @@ defmodule Rice.Accounts do
   defp phone_taken?(_, _), do: false
 
   # ── 登录 ────────────────────────────────────────────────────────────────
+
+  defp email_user(email) do
+    unless String.ends_with?(email, "@" <> String.downcase(Rice.PDS.email_domain())) do
+      Repo.one(from u in enabled_users(), where: fragment("lower(?)", u.email) == ^email)
+    end
+  end
+
+  @spec login_email(term(), term()) ::
+          {:ok, map()} | {:error, :invalid_credentials | :login_unavailable}
+  def login_email(email, code) when is_binary(email) and is_binary(code) do
+    email = String.downcase(String.trim(email))
+
+    with true <- Rice.PDS.email_login_enabled?() || :unavailable,
+         true <- valid_target?("email", email) and Regex.match?(~r/\A[0-9]{6}\z/, code),
+         %User{id: id, did: did} <- email_user(email),
+         :ok <- verify_code("email", email, "login:" <> id, code) do
+      Repo.transaction(fn ->
+        lock_pds_identity(did)
+
+        user =
+          Repo.one(
+            from u in enabled_users(),
+              where: u.id == ^id and u.did == ^did and fragment("lower(?)", u.email) == ^email,
+              lock: "FOR UPDATE"
+          ) || Repo.rollback(:invalid_credentials)
+
+        case pds().create_email_session(did) do
+          {:ok,
+           %{"did" => ^did, "accessJwt" => access, "refreshJwt" => refresh, "handle" => handle} =
+               session}
+          when is_binary(access) and access != "" and is_binary(refresh) and refresh != "" and
+                 is_binary(handle) ->
+            {:ok, token} = issue_token(user)
+
+            %{
+              user: user |> put_semi_wallet() |> put_superuser(),
+              token: token,
+              pds_session: session
+            }
+
+          _ ->
+            Repo.rollback(:login_unavailable)
+        end
+      end)
+    else
+      :unavailable -> {:error, :login_unavailable}
+      _ -> {:error, :invalid_credentials}
+    end
+  end
+
+  def login_email(_, _), do: {:error, :invalid_credentials}
 
   @doc "登录。密码由 PDS 校验,rice 只发自己的令牌。"
   @spec login(term(), String.t()) ::

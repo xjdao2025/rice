@@ -5,6 +5,7 @@ defmodule Rice.PDS.Api do
   抽这一层是因为注册和登录都必须打真实 PDS,而单元测试不能依赖一个跑着的 PDS。
   """
 
+  @callback create_email_session(String.t()) :: {:ok, map()} | {:error, term()}
   @callback create_session(identifier :: String.t(), password :: String.t()) ::
               {:ok, map()} | {:error, term()}
   @callback create_account(attrs :: map()) :: {:ok, map()} | {:error, term()}
