@@ -24,6 +24,7 @@ defmodule Rice.Points do
           required(:recipients) => [recipient()],
           optional(:public_note) => String.t() | nil,
           optional(:private_note) => String.t() | nil,
+          optional(:source_app_id) => String.t() | nil,
           optional(:reference_type) => String.t() | nil,
           optional(:reference_id) => String.t() | nil,
           optional(:action) => String.t(),
@@ -33,8 +34,13 @@ defmodule Rice.Points do
   @doc "Posts a balanced batch transfer, or returns the original transaction on an identical retry."
   @spec transfer(transfer_request()) :: {:ok, Transaction.t()} | {:error, atom()}
   def transfer(request) do
-    with {:ok, batch} <- normalize(request) do
-      Repo.transaction(fn -> post(batch) end)
+    with {:ok, batch} <- normalize(request),
+         source <- Map.get(request, :source_app_id),
+         true <- is_nil(source) or valid_id?(source) do
+      Repo.transaction(fn -> post(Map.put(batch, :source_app_id, source)) end)
+    else
+      false -> {:error, :invalid_transfer}
+      {:error, _} = error -> error
     end
   end
 
@@ -1252,7 +1258,9 @@ defmodule Rice.Points do
            idempotency_scope: batch.payer,
            idempotency_key: batch.key
          ) do
-      %Transaction{request_hash: hash} = transaction when hash == batch.hash ->
+      # Compare attribution separately to preserve the hash format used by existing wallets.
+      %Transaction{request_hash: hash, source_app_id: source} = transaction
+      when hash == batch.hash and source == batch.source_app_id ->
         Repo.preload(transaction, recipients: from(r in Recipient, order_by: r.id))
 
       nil ->
@@ -1311,6 +1319,7 @@ defmodule Rice.Points do
         request_hash: batch.hash,
         public_note: batch.public_note,
         private_note: batch.private_note,
+        source_app_id: Map.get(batch, :source_app_id),
         reference_type: Map.get(batch, :reference_type),
         reference_id: Map.get(batch, :reference_id)
       })

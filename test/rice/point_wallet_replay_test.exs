@@ -10,6 +10,7 @@ defmodule Rice.PointWalletReplayTest do
     LegacySnapshot,
     Payments,
     Queries,
+    Transaction,
     WalletAccounts
   }
 
@@ -39,6 +40,55 @@ defmodule Rice.PointWalletReplayTest do
       })
 
     f
+  end
+
+  test "funding and claims retain the app and credit the recipient only once", c do
+    f = faucet(c, 30)
+    funding = Repo.get_by!(Transaction, point_id: c.p, idempotency_key: "fund:" <> f.id)
+    assert funding.source_app_id == f.id
+    assert {:ok, receipt} = Faucets.claim(f.id, f.credential, c.b.id)
+    assert {:ok, ^receipt} = Faucets.claim(f.id, f.credential, c.b.id)
+    assert Repo.get!(Transaction, receipt.transaction_id).source_app_id == f.id
+    assert [%{distributed: 10}] = Faucets.apps(c.a.id)
+
+    request = %{
+      payer_account_id: f.wallet_id,
+      actor_id: c.a.id,
+      source_app_id: f.id,
+      idempotency_key: "claim:" <> c.b.id,
+      recipients: [%{account_id: c.y, amount: 10}]
+    }
+
+    assert {:ok, replay} = Points.transfer(request)
+    assert replay.id == receipt.transaction_id
+
+    assert {:error, :idempotency_conflict} =
+             Points.transfer(%{request | source_app_id: Tsid.generate()})
+
+    assert {:error, :idempotency_conflict} = Points.transfer(Map.delete(request, :source_app_id))
+    assert {:error, :invalid_transfer} = Points.transfer(%{request | source_app_id: "bad"})
+
+    for {account, expected} <- [{c.x, 70}, {f.wallet_id, 20}, {c.y, 10}] do
+      assert Repo.get_by!(Points.Balance, account_id: account).available == expected
+    end
+
+    assert {:ok, %{ok?: true, issued: 100}} = Queries.reconcile(c.p)
+  end
+
+  test "pre-attribution faucet records replay with wallet and claim evidence", c do
+    f = faucet(c, 30)
+    {:ok, receipt} = Faucets.claim(f.id, f.credential, c.b.id)
+
+    assert {2, _} =
+             Repo.update_all(from(t in Transaction, where: t.source_app_id == ^f.id),
+               set: [source_app_id: nil]
+             )
+
+    assert {:ok, ^receipt} = Faucets.claim(f.id, f.credential, c.b.id)
+    assert {:ok, :rolled_back} = LegacyCutover.rollback_with_replay(c.p, ids(c.p))
+    assert {70, 20} == Grains.balances(Repo.reload!(c.a))
+    assert {10, 0} == Grains.balances(Repo.reload!(c.b))
+    assert LegacySnapshot.audit().ok?
   end
 
   test "mixed replay keeps budget frozen and retains wallet, claim and payment identities", c do
