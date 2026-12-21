@@ -3,7 +3,7 @@ defmodule Rice.Points.LegacyCutover do
 
   import Ecto.Query
 
-  alias Rice.Points.{Entry, Hold, LegacySnapshot, Point, Queries, Transaction}
+  alias Rice.Points.{Entry, Hold, LegacySnapshot, PaymentIntent, Point, Queries, Transaction}
   alias Rice.Grains
   alias Rice.Grains.{Receipt, Transfer}
   alias Rice.{Repo, Tsid}
@@ -216,11 +216,24 @@ defmodule Rice.Points.LegacyCutover do
     end
   end
 
-  defp replay!(tx) do
-    changeset = replay_transfer!(tx)
-    Repo.insert!(changeset)
-    Enum.each(replay_entries(tx), &apply_available_delta!/1)
+  defp replay!(%Transaction{kind: "transfer"} = tx) do
+    case Enum.sort_by(replay_entries(tx), & &1.delta) do
+      [
+        %Entry{bucket: "available", delta: debit, account: payer} = out,
+        %Entry{bucket: "available", delta: amount, account: payee} = incoming
+      ]
+      when debit < 0 and amount == -debit and payer.id == tx.idempotency_scope and
+             payer.point_id == tx.point_id and payee.point_id == tx.point_id ->
+        replay_pair!(tx, out, incoming)
+
+      _ ->
+        unsupported!()
+    end
   end
+
+  defp replay!(_), do: unsupported!()
+
+  defp unsupported!, do: Repo.rollback(:unsupported_rollback_transaction)
 
   defp replay_entries(tx) do
     Repo.all(from e in Entry, where: e.transaction_id == ^tx.id, preload: [:account])
@@ -277,42 +290,186 @@ defmodule Rice.Points.LegacyCutover do
   defp legacy_owner!(%{owner_type: "node", owner_id: id}), do: {:node, id}
   defp legacy_owner!(_), do: Repo.rollback(:unsupported_rollback_transaction)
 
-  defp replay_transfer!(%Transaction{kind: "transfer", reference_type: kind} = tx)
-       when kind in ["gift", "reward"] do
-    rows = Repo.all(from e in Entry, where: e.transaction_id == ^tx.id, preload: [:account])
+  # An app's unspent budget must remain unavailable to its owner on the old ledger.
+  # Historical transfers did not persist source_app_id. Match both the registered
+  # wallet and the original funding / claim evidence, never just a key prefix.
+  defp replay_pair!(
+         %{reference_type: nil, reference_id: nil} = tx,
+         %{account: %{owner_type: "user", purpose: "personal"} = payer},
+         %{account: %{purpose: "business"} = wallet, delta: amount}
+       ) do
+    app = faucet!(wallet, tx)
 
-    case Enum.sort_by(rows, & &1.delta) do
-      [
-        %Entry{bucket: "available", delta: debit, account: payer},
-        %Entry{bucket: "available", delta: credit, account: payee}
-      ]
-      when debit < 0 and credit == -debit and payer.owner_type in ["user", "node"] and
-             payee.owner_type == "user" ->
-        attrs = %{
-          kind: kind,
-          amount: credit,
-          to_user_id: payee.owner_id,
-          memo: tx.public_note || "",
-          subject_uri: tx.reference_id,
-          request_id: tx.idempotency_key
-        }
+    unless payer.owner_id == app.owner_id and tx.idempotency_key == "fund:" <> app.id and
+             amount == app.budget,
+           do: unsupported!()
 
-        attrs =
-          Map.put(
-            attrs,
-            if(payer.owner_type == "user", do: :from_user_id, else: :from_node_id),
-            payer.owner_id
-          )
+    uri = faucet_uri(app)
+    if Repo.exists?(from r in Receipt, where: r.subject_uri == ^uri), do: unsupported!()
+    replay_result!(Grains.reserve_business(Repo, app.owner_id, amount, uri))
+  end
 
-        changeset = Transfer.changeset(%Transfer{id: tx.id, inserted_at: tx.inserted_at}, attrs)
-        if changeset.valid?, do: changeset, else: Repo.rollback(:unsupported_rollback_transaction)
+  defp replay_pair!(
+         %{reference_type: nil, reference_id: nil} = tx,
+         %{account: %{purpose: "business"} = wallet},
+         %{account: %{owner_type: "user", purpose: "personal"} = payee, delta: amount} = credit
+       ) do
+    app = faucet!(wallet, tx)
+    user = payee.owner_id
 
-      _ ->
-        Repo.rollback(:unsupported_rollback_transaction)
+    claim =
+      Repo.exists?(
+        from c in "faucet_claims",
+          where: c.app_id == ^app.id and c.user_id == ^user and c.transaction_id == ^tx.id
+      )
+
+    unless claim and amount == app.amount and tx.idempotency_key == "claim:" <> user,
+      do: unsupported!()
+
+    uri = faucet_uri(app)
+    outcome = uri <> "/" <> tx.id
+
+    if user == app.owner_id do
+      replay_result!(Grains.draw_reservation(Repo, user, nil, amount, uri, outcome, "refunded"))
+    else
+      # A claim consumes a reserve, but the transfer is a gift, not an event fee.
+      unless Repo.exists?(
+               from r in Receipt,
+                 where:
+                   r.kind == "reserved" and r.subject_uri == ^uri and
+                     r.from_user_id == ^app.owner_id
+             ),
+             do: unsupported!()
+
+      {count, _} =
+        Repo.update_all(
+          from(u in Rice.Accounts.User,
+            where: u.id == ^app.owner_id and u.grain_frozen_balance >= ^amount
+          ),
+          inc: [grain_frozen_balance: -amount]
+        )
+
+      if count != 1, do: Repo.rollback(:rollback_reconciliation_failed)
+      apply_available_delta!(credit)
+
+      insert_transfer!(tx, %{
+        kind: "gift",
+        from_user_id: app.owner_id,
+        to_user_id: user,
+        amount: amount,
+        memo: "Faucet 领取",
+        subject_uri: outcome,
+        request_id: "faucet:" <> tx.id
+      })
+
+      Receipt.changeset(%Receipt{inserted_at: tx.inserted_at}, %{
+        kind: "settled",
+        subject_uri: outcome,
+        amount: amount,
+        from_user_id: app.owner_id,
+        to_user_id: user,
+        transfer_id: tx.id
+      })
+      |> Repo.insert()
+      |> replay_result!()
     end
   end
 
-  defp replay_transfer!(_), do: Repo.rollback(:unsupported_rollback_transaction)
+  defp replay_pair!(tx, %{account: payer} = out, %{account: payee, delta: amount} = incoming)
+       when payer.owner_type in ["user", "node"] and payee.owner_type in ["user", "node"] and
+              payer.purpose == "personal" and payee.purpose == "personal" do
+    {kind, subject, memo} = transfer_metadata!(tx, payer, payee, amount)
+
+    attrs =
+      %{
+        kind: kind,
+        amount: amount,
+        subject_uri: subject,
+        memo: memo,
+        request_id: tx.idempotency_key
+      }
+      |> Map.put(
+        if(payer.owner_type == "user", do: :from_user_id, else: :from_node_id),
+        payer.owner_id
+      )
+      |> Map.put(
+        if(payee.owner_type == "user", do: :to_user_id, else: :to_node_id),
+        payee.owner_id
+      )
+
+    insert_transfer!(tx, attrs)
+    apply_available_delta!(out)
+    apply_available_delta!(incoming)
+  end
+
+  defp replay_pair!(_, _, _), do: unsupported!()
+
+  defp faucet_uri(app), do: "rice://faucets/" <> app.id
+
+  defp faucet!(wallet, tx) do
+    app =
+      Repo.one(
+        from a in "faucet_apps",
+          where: a.wallet_id == ^wallet.id and a.point_id == ^tx.point_id,
+          select: map(a, [:id, :owner_id, :budget, :distributed, :amount])
+      )
+
+    unless app && wallet.owner_type == "user" && app.owner_id == wallet.owner_id &&
+             tx.actor_id == app.owner_id && tx.source_app_id in [nil, app.id], do: unsupported!()
+
+    unless Repo.exists?(
+             from b in Rice.Points.Balance,
+               where:
+                 b.account_id == ^wallet.id and b.held == 0 and
+                   b.available == ^(app.budget - app.distributed)
+           ),
+           do: Repo.rollback(:rollback_reconciliation_failed)
+
+    app
+  end
+
+  defp transfer_metadata!(%{reference_type: kind} = tx, _, %{owner_type: "user"}, _)
+       when kind in ["gift", "reward"],
+       do: {kind, tx.reference_id, tx.public_note || ""}
+
+  defp transfer_metadata!(
+         %{reference_type: nil, reference_id: nil, source_app_id: nil} = tx,
+         payer,
+         payee,
+         amount
+       )
+       when payer.owner_type == "user" and tx.actor_id == payer.owner_id do
+    case Repo.get_by(PaymentIntent, transaction_id: tx.id) do
+      %PaymentIntent{status: "succeeded"} = order
+      when order.id == tx.idempotency_key and
+             order.point_id == tx.point_id and order.payee_account_id == payee.id and
+             order.amount == amount ->
+        {"gift", "rice://payments/" <> order.id, "积分付款"}
+
+      nil when payee.owner_type == "user" ->
+        # Checkout uses the order ID as the payer's idempotency key. A broken
+        # order link must not silently become an ordinary wallet gift.
+        if Tsid.valid?(tx.idempotency_key) and
+             Repo.exists?(
+               from o in PaymentIntent,
+                 where: o.id == ^tx.idempotency_key and o.point_id == ^tx.point_id
+             ),
+           do: unsupported!()
+
+        {"gift", nil, String.slice(tx.public_note || "", 0, 256)}
+
+      _ ->
+        unsupported!()
+    end
+  end
+
+  defp transfer_metadata!(_, _, _, _), do: unsupported!()
+
+  defp insert_transfer!(tx, attrs) do
+    changeset = Transfer.changeset(%Transfer{id: tx.id, inserted_at: tx.inserted_at}, attrs)
+    unless changeset.valid?, do: unsupported!()
+    replay_result!(Repo.insert(changeset))
+  end
 
   defp apply_available_delta!(%Entry{account: account, delta: delta}) do
     schema = if account.owner_type == "user", do: Rice.Accounts.User, else: Rice.Community.Node
@@ -334,9 +491,13 @@ defmodule Rice.Points.LegacyCutover do
       UNION ALL
       SELECT 'node', id, grain_balance, grain_frozen_balance FROM nodes
     ), new_balances AS (
-      SELECT a.owner_type, a.owner_id, COALESCE(b.available, 0) AS available, COALESCE(b.held, 0) AS held
+      SELECT a.owner_type, a.owner_id,
+        SUM(CASE WHEN f.id IS NULL THEN COALESCE(b.available,0) ELSE 0 END)::bigint AS available,
+        SUM(COALESCE(b.held,0) + CASE WHEN f.id IS NULL THEN 0 ELSE COALESCE(b.available,0) END)::bigint AS held
       FROM point_accounts a LEFT JOIN point_balances b ON b.account_id = a.id
+      LEFT JOIN faucet_apps f ON f.wallet_id = a.id AND f.point_id = a.point_id
       WHERE a.point_id = $1 AND a.owner_type IN ('user', 'node')
+      GROUP BY a.owner_type,a.owner_id
     )
     SELECT owner_type, owner_id, COALESCE(o.available, 0), COALESCE(n.available, 0),
       COALESCE(o.held, 0), COALESCE(n.held, 0)
