@@ -114,6 +114,7 @@ defmodule RiceWeb.Router do
     post "/verification_codes", VerificationCodeController, :create
     post "/registrations/verification", RegistrationController, :verify
     post "/registrations", RegistrationController, :create
+    post "/session/email", SessionController, :email
     post "/session", SessionController, :create
     post "/passwords/reset", PasswordController, :create
 
