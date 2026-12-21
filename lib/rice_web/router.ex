@@ -105,6 +105,7 @@ defmodule RiceWeb.Router do
     get "/settings/foundation", SettingsController, :foundation
 
     # 期 2:附件读取(公开)。上传在下面的认证段里。
+    get "/attachments/:id/preview/:variant", AttachmentController, :preview
     get "/attachments/:id/banner/:variant", BannerController, :thumbnail
     get "/attachments/:id", AttachmentController, :show
     get "/v1/file/download", LegacyAttachmentController, :show
