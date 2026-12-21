@@ -91,6 +91,8 @@ defmodule RiceWeb.SemiAuthController do
       case Rice.Bridge.session_for(user) do
         {:ok, identity} -> finish_login(conn, user, identity)
         {:error, {:login, :decrypt_failed}} -> offer_recovery(conn, user)
+        {:error, {:adopt, :conflict}} -> login_error(conn, "账号绑定存在冲突，请用原登录方式登录并核对手机号和邮箱。")
+        {:error, {:adopt, :invalid_phone}} -> login_error(conn, "无法确认 Semi 手机号，请核对号码或使用原登录方式。")
         _ -> login_error(conn, "Semi 登录暂时失败，请稍后重试。")
       end
     else

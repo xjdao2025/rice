@@ -534,6 +534,29 @@ defmodule Rice.Grains do
     end
   end
 
+  @spec wallet_summary(User.t() | Node.t()) :: %{
+          balance: integer(),
+          frozen: integer(),
+          earned: integer()
+        }
+  def wallet_summary(owner) do
+    {available, held} = balances(owner)
+    target = if is_struct(owner, Node), do: :to_node_id, else: :to_user_id
+
+    %{
+      balance: available,
+      frozen: held,
+      earned: legacy_earned(target, owner.id) + point_wallet_history(owner, nil).earned
+    }
+  end
+
+  defp legacy_earned(target, id) do
+    Repo.one(
+      from t in Transfer, where: field(t, ^target) == ^id, select: coalesce(sum(t.amount), 0)
+    )
+    |> to_integer()
+  end
+
   @spec wallet(User.t() | Node.t(), map()) :: %{
           balance: integer(),
           frozen: integer(),
@@ -551,10 +574,7 @@ defmodule Rice.Grains do
     id = owner.id
     owner = Repo.get!(schema, id)
 
-    earned =
-      Repo.one(
-        from t in Transfer, where: field(t, ^to_field) == ^id, select: coalesce(sum(t.amount), 0)
-      )
+    earned = legacy_earned(to_field, id)
 
     opts = Pagination.params(Map.take(params, ["before", "limit"]))
 
@@ -588,7 +608,7 @@ defmodule Rice.Grains do
     %{
       balance: available,
       frozen: held,
-      earned: to_integer(earned) + points.earned,
+      earned: earned + points.earned,
       entries: entries,
       next_cursor: next_cursor
     }
@@ -620,19 +640,6 @@ defmodule Rice.Grains do
            ) do
       entries = from e in Entry, where: e.account_id == ^account.id
 
-      posted =
-        from t in Transaction,
-          where:
-            t.point_id == ^point_id and t.kind not in ["legacy_opening", "legacy_opening_hold"],
-          where: t.id in subquery(from e in entries, select: e.transaction_id)
-
-      page = Pagination.paginate(posted, Repo, opts)
-      ids = Enum.map(page.entries, & &1.id)
-
-      by_transaction =
-        Repo.all(from e in Entry, where: e.transaction_id in ^ids, preload: [:account])
-        |> Enum.group_by(& &1.transaction_id)
-
       earned =
         Repo.one(
           from e in entries,
@@ -644,14 +651,31 @@ defmodule Rice.Grains do
             select: coalesce(sum(e.delta), 0)
         )
 
-      %{
-        page
-        | entries:
-            Enum.map(page.entries, fn t ->
-              point_wallet_entry(t, account.id, Map.fetch!(by_transaction, t.id))
-            end)
-      }
-      |> Map.put(:earned, to_integer(earned))
+      if is_nil(opts) do
+        %{earned: to_integer(earned)}
+      else
+        posted =
+          from t in Transaction,
+            where:
+              t.point_id == ^point_id and t.kind not in ["legacy_opening", "legacy_opening_hold"],
+            where: t.id in subquery(from e in entries, select: e.transaction_id)
+
+        page = Pagination.paginate(posted, Repo, opts)
+        ids = Enum.map(page.entries, & &1.id)
+
+        by_transaction =
+          Repo.all(from e in Entry, where: e.transaction_id in ^ids, preload: [:account])
+          |> Enum.group_by(& &1.transaction_id)
+
+        %{
+          page
+          | entries:
+              Enum.map(page.entries, fn t ->
+                point_wallet_entry(t, account.id, Map.fetch!(by_transaction, t.id))
+              end)
+        }
+        |> Map.put(:earned, to_integer(earned))
+      end
     else
       _ -> %{entries: [], next_cursor: nil, earned: 0}
     end

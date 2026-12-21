@@ -93,6 +93,7 @@ defmodule Rice.Accounts do
         attrs = %{
           did: did,
           handle: handle,
+          phone: Map.get(identity, :phone),
           nickname: Map.get(identity, :nickname) || default_nickname(handle)
         }
 
@@ -688,7 +689,14 @@ defmodule Rice.Accounts do
   # ── 登录 ────────────────────────────────────────────────────────────────
 
   defp email_user(email) do
-    unless String.ends_with?(email, "@" <> String.downcase(Rice.PDS.email_domain())) do
+    # Restored databases retain synthetic addresses issued by the other PDS.
+    reserved = [
+      "@" <> String.downcase(Rice.PDS.email_domain()),
+      "@web5.xjdao.xyz",
+      "@web5.xjdao.net"
+    ]
+
+    unless String.ends_with?(email, reserved) do
       Repo.one(from u in enabled_users(), where: fragment("lower(?)", u.email) == ^email)
     end
   end
@@ -961,7 +969,12 @@ defmodule Rice.Accounts do
 
         with :ok <- require_active_user(user.id),
              :ok <- pds().update_account_password(user.did, new_password) do
-          Repo.update_all(from(l in SemiLink, where: l.did == ^user.did),
+          Repo.update_all(
+            from(l in SemiLink,
+              where:
+                l.did == ^user.did and
+                  l.account_password_ciphertext != ^SemiLink.local_session_marker()
+            ),
             set: [
               account_password_ciphertext: Rice.Vault.encrypt(new_password),
               updated_at: DateTime.utc_now()

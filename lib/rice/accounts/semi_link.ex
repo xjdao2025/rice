@@ -3,6 +3,11 @@ defmodule Rice.Accounts.SemiLink do
   use Ecto.Schema
   import Ecto.Changeset
 
+  # The legacy column is NOT NULL. This versioned marker is shorter than
+  # the 28-byte minimum Vault ciphertext and contains no credential.
+  @spec local_session_marker() :: binary()
+  def local_session_marker, do: "local-session:v1"
+
   @type t :: %__MODULE__{}
 
   schema "semi_links" do

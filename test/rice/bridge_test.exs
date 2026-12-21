@@ -147,13 +147,7 @@ defmodule Rice.BridgeTest do
 
       expect(Rice.PDSMock, :email_domain, fn -> "web5.xjdao.test" end)
 
-      expect(Rice.PDSMock, :update_account_password, fn did, password ->
-        assert did == user.did
-        assert is_binary(password) and password != ""
-        :ok
-      end)
-
-      expect(Rice.PDSMock, :create_session, fn did, _ ->
+      expect(Rice.PDSMock, :create_email_session, fn did ->
         assert did == user.did
         {:ok, session(user.did, user.handle)}
       end)
@@ -179,18 +173,129 @@ defmodule Rice.BridgeTest do
 
       did = user.did
 
-      expect(Rice.PDSMock, :update_account_password, fn ^did, _ -> :ok end)
-
-      expect(Rice.PDSMock, :create_session, fn ^did, _ ->
+      expect(Rice.PDSMock, :create_email_session, 2, fn ^did ->
         {:ok, session(user.did, user.handle)}
       end)
 
-      expect(Rice.PDSMock, :get_profile, fn _, _ -> {:ok, %{}} end)
+      expect(Rice.PDSMock, :get_profile, 2, fn _, _ -> {:ok, %{}} end)
 
       info = userinfo(%{"phone" => "+86 138-0013-8000", "phone_verified" => true})
 
       assert {:ok, identity} = Bridge.session_for(info)
       assert identity.did == user.did
+      assert {:ok, %{did: ^did}} = Bridge.session_for(info)
+
+      assert Accounts.get_link_by_sub(info["sub"]).account_password_ciphertext ==
+               Accounts.SemiLink.local_session_marker()
+
+      assert Accounts.get_user_by_phone("13800138000", "86").id == user.id
+    end
+
+    test "手机号绑定前后原密码都能通过同一个 DID 登录" do
+      user = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+      did = user.did
+
+      expect(Rice.PDSMock, :create_session, 2, fn ^did, "original-password" ->
+        {:ok, session(did, user.handle)}
+      end)
+
+      expect(Rice.PDSMock, :create_email_session, fn ^did -> {:ok, session(did, user.handle)} end)
+      expect(Rice.PDSMock, :get_profile, fn _, _ -> {:ok, %{}} end)
+      assert {:ok, %{user: %{did: ^did}}} = Accounts.login(user.phone, "original-password")
+
+      assert {:ok, %{did: ^did}} =
+               Bridge.session_for(userinfo(%{"phone" => user.phone, "phone_verified" => true}))
+
+      assert {:ok, %{user: %{did: ^did}}} = Accounts.login(user.phone, "original-password")
+    end
+
+    test "改密码不把本机会话绑定改成托管密码" do
+      user = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+      did = user.did
+      marker = Accounts.SemiLink.local_session_marker()
+
+      {:ok, _} =
+        Accounts.create_link(%{
+          did: did,
+          handle: user.handle,
+          semi_sub: "local-only",
+          account_password_ciphertext: marker
+        })
+
+      target = "86-" <> user.phone
+      code = Accounts.VerificationCode.generate_code()
+      Rice.Repo.insert!(Accounts.VerificationCode.build("sms", target, "reset_password", code))
+      expect(Rice.PDSMock, :update_account_password, fn ^did, "replacement-password" -> :ok end)
+      assert {:ok, _} = Accounts.reset_password("sms", target, code, "replacement-password")
+      assert Accounts.get_link_by_did(did).account_password_ciphertext == marker
+    end
+
+    test "停用账号不能绑定或回退到新开户" do
+      user = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+
+      Rice.Repo.update!(Ecto.Changeset.change(user, disabled_at: DateTime.utc_now()))
+
+      assert {:error, {:adopt, :conflict}} =
+               Bridge.session_for(userinfo(%{"phone" => user.phone, "phone_verified" => true}))
+
+      refute Accounts.get_link_by_did(user.did)
+    end
+
+    test "首次开户保存已验证号码，其他 Semi 不能重复开户" do
+      expect_provision("did:plc:newphone", "newphone.web5.xjdao.test")
+      info = userinfo(%{"phone_number" => "008613800138000", "phone_number_verified" => true})
+      assert {:ok, identity} = Bridge.session_for(info)
+      assert Accounts.get_user_by_phone("13800138000", "86").did == identity.did
+      assert {:error, {:adopt, :conflict}} = Bridge.session_for(Map.put(info, "sub", "other"))
+      refute Accounts.get_link_by_sub("other")
+    end
+
+    test "未验证号码不认领也不写入新账号" do
+      old = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+      expect_provision("did:plc:unverified", "unverified.web5.xjdao.test")
+
+      assert {:ok, identity} =
+               Bridge.session_for(
+                 userinfo(%{"phone" => "13800138000", "phone_verified" => false})
+               )
+
+      refute Accounts.get_user_by_did(identity.did).phone
+      refute Accounts.get_link_by_did(old.did)
+    end
+
+    test "无效号码不得截取数字认领或另开户" do
+      for phone <- ["abc13800138000", "+1 3800138000", ""] do
+        assert {:error, {:adopt, :invalid_phone}} =
+                 Bridge.session_for(userinfo(%{"phone" => phone, "phone_verified" => true}))
+      end
+    end
+
+    test "会话失败或 DID 不一致时回滚绑定" do
+      old = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+      info = userinfo(%{"phone" => "8613800138000", "phone_verified" => true})
+
+      for result <- [{:error, :unavailable}, {:ok, session("did:plc:other", old.handle)}] do
+        expect(Rice.PDSMock, :create_email_session, fn _ -> result end)
+        assert {:error, {:adopt, :session_unavailable}} = Bridge.session_for(info)
+        refute Accounts.get_link_by_did(old.did)
+      end
+    end
+
+    test "历史绑定优先，不合并手机号匹配到的另一账号" do
+      old = Rice.Fixtures.user_fixture(%{phone: "13800138000"})
+      info = userinfo()
+      expect_provision("did:plc:history", "history.web5.xjdao.test")
+      assert {:ok, identity} = Bridge.session_for(info)
+      expect(Rice.PDSMock, :create_session, fn did, _ -> {:ok, session(did, identity.handle)} end)
+      expect(Rice.PDSMock, :get_profile, fn _, _ -> {:ok, %{}} end)
+
+      assert {:ok, again} =
+               Bridge.session_for(
+                 Map.merge(info, %{"phone" => "13800138000", "phone_verified" => true})
+               )
+
+      assert again.did == identity.did
+      refute Accounts.get_link_by_did(old.did)
     end
 
     test "邮箱未验证、或只是 PDS 自己的邮箱时仍然新建账号" do
@@ -224,10 +329,9 @@ defmodule Rice.BridgeTest do
     test "邮箱和手机号指向不同的人时不认领" do
       Rice.Fixtures.user_fixture(%{email: "a@example.com"})
       Rice.Fixtures.user_fixture(%{phone: "13800138000", phone_region: "86"})
-      expect_provision("did:plc:split", "split.web5.xjdao.test")
       expect(Rice.PDSMock, :email_domain, fn -> "web5.xjdao.test" end)
 
-      assert {:ok, %{did: "did:plc:split"}} =
+      assert {:error, {:adopt, :conflict}} =
                Bridge.session_for(
                  userinfo(%{
                    "handle" => "split",
@@ -250,10 +354,9 @@ defmodule Rice.BridgeTest do
                  account_password_ciphertext: Rice.Vault.encrypt("secret")
                })
 
-      expect_provision("did:plc:other", "other.web5.xjdao.test")
       expect(Rice.PDSMock, :email_domain, fn -> "web5.xjdao.test" end)
 
-      assert {:ok, %{did: "did:plc:other"}} =
+      assert {:error, {:adopt, :conflict}} =
                Bridge.session_for(
                  userinfo(%{
                    "handle" => "other",

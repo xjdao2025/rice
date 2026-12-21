@@ -2,16 +2,14 @@ defmodule Rice.Bridge do
   @moduledoc """
   Turns a Semi identity into an AT Protocol PDS session.
 
-  A known Semi subject reuses the account rice provisioned for it (decrypt the
-  stored password → `createSession`). An unknown subject is first matched to an
-  existing rice user by a verified email or phone number. A match adopts that
-  account: rice resets the PDS password to one it can store, then links the
-  Semi subject to that DID. Otherwise a fresh `*.<handle_domain>` account is
-  auto-provisioned.
+  Existing subjects keep their DID. First-time matches use the signed local
+  PDS session exchange without changing the account password. Conflicts
+  must never fall through to provisioning.
 
   Returns `{:ok, %{did, handle, access_jwt, refresh_jwt}}` or `{:error, reason}`.
   """
-  alias Rice.{Accounts, Vault}
+  alias Rice.{Accounts, Repo, Vault}
+  import Ecto.Query
   require Logger
 
   # 和 Rice.Accounts 一样走可替换实现 —— 测试里换成 Mox,不依赖跑着的 PDS。
@@ -27,17 +25,11 @@ defmodule Rice.Bridge do
              rice_token: String.t() | nil
            }}
           | {:error, {:login | :provision | :adopt, term()}}
-  def session_for(%{"sub" => sub} = userinfo) when is_binary(sub) do
+  def session_for(%{"sub" => sub} = userinfo) when is_binary(sub) and byte_size(sub) > 0 do
     result =
       case Accounts.get_link_by_sub(sub) do
-        nil ->
-          case claimable_user(userinfo) do
-            %Accounts.User{} = user -> adopt(sub, user, userinfo)
-            nil -> provision(sub, userinfo)
-          end
-
-        link ->
-          login_existing(link, userinfo)
+        nil -> first_login(sub, userinfo)
+        link -> login_existing(link, userinfo)
       end
 
     with {:ok, identity} <- result do
@@ -47,6 +39,34 @@ defmodule Rice.Bridge do
        identity
        |> Map.put(:rice_token, rice_token(identity, userinfo))}
     end
+  end
+
+  def session_for(_), do: {:error, {:login, :invalid_subject}}
+
+  defp first_login(sub, info) do
+    email = verified_email(info)
+    phone = verified_phone(info)
+
+    Repo.transaction(fn ->
+      # Lock before checking for an absent row, including concurrent callbacks
+      # for two different subjects claiming the same contact.
+      for {kind, value} <- [{"sub", sub}, {"phone", phone}, {"email", email}], is_binary(value) do
+        Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+          "semi:" <> kind <> ":" <> value
+        ])
+      end
+
+      result =
+        case Accounts.get_link_by_sub(sub) do
+          nil -> match_or_create(sub, info, email, phone)
+          link -> login_existing(link, info)
+        end
+
+      case result do
+        {:ok, identity} -> identity
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   # rice 档案 + rice API 令牌。**C 端的每个业务接口都要它** —— 提案、评论、
@@ -108,21 +128,41 @@ defmodule Rice.Bridge do
   # 已验证的邮箱或手机号对上唯一一个还没绑 Semi 的账号,就认领它,不再另开 PDS。
   # 未验证的联系方式不能用:否则别人在 Semi 填一个别人的邮箱就能拿走账号。
   # PDS 自己的 `*@<email_domain>` 邮箱也不是用户的联系方式。
-  defp claimable_user(userinfo) do
-    email = verified_email(userinfo)
-    phone = verified_phone(userinfo)
+  defp match_or_create(_, _, _, :invalid), do: {:error, {:adopt, :invalid_phone}}
 
+  defp match_or_create(sub, info, email, phone) do
     users =
-      [Accounts.get_user_by_email(email), Accounts.get_user_by_phone(phone, "86")]
+      [Accounts.get_user_by_phone(phone, "86"), Accounts.get_user_by_email(email)]
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq_by(& &1.id)
 
     case users do
-      [%Accounts.User{disabled_at: nil, did: did} = user] when is_binary(did) ->
-        if Accounts.get_link_by_did(did), do: nil, else: user
+      [] ->
+        provision(sub, info, phone)
+
+      [%Accounts.User{disabled_at: nil, did: did} = user] when is_binary(did) and did != "" ->
+        Accounts.lock_pds_identity(did)
+
+        with :ok <- Accounts.require_active_user(user.id),
+             %Accounts.User{did: ^did} = current <-
+               Repo.one(from u in Accounts.User, where: u.id == ^user.id, lock: "FOR UPDATE"),
+             true <- same_contact?(current, phone, email),
+             nil <- Accounts.get_link_by_did(did) do
+          adopt_locked(sub, current, info)
+        else
+          _ -> {:error, {:adopt, :conflict}}
+        end
 
       _ ->
-        nil
+        {:error, {:adopt, :conflict}}
+    end
+  end
+
+  defp same_contact?(user, phone, email) do
+    if phone && user.phone do
+      user.phone_region == "86" and user.phone == phone
+    else
+      is_binary(email) and String.downcase(user.email || "") == email
     end
   end
 
@@ -130,68 +170,80 @@ defmodule Rice.Bridge do
     email = email |> String.trim() |> String.downcase()
 
     cond do
-      email == "" -> nil
-      String.ends_with?(email, "@" <> String.downcase(pds().email_domain())) -> nil
-      true -> email
+      email == "" ->
+        nil
+
+      String.ends_with?(email, [
+        "@" <> String.downcase(pds().email_domain()),
+        "@web5.xjdao.net",
+        "@web5.xjdao.xyz"
+      ]) ->
+        nil
+
+      true ->
+        email
     end
   end
 
   defp verified_email(_), do: nil
 
-  defp verified_phone(userinfo) do
-    verified = userinfo["phone_verified"] == true or userinfo["phone_number_verified"] == true
-    raw = userinfo["phone"] || userinfo["phone_number"] || userinfo["mobile"]
-    if verified, do: normalize_phone(raw), else: nil
-  end
-
-  defp normalize_phone(raw) when is_binary(raw) do
-    digits = String.replace(raw, ~r/\D/, "")
-
-    cond do
-      String.match?(digits, ~r/^86\d{11}$/) -> String.slice(digits, 2, 11)
-      String.match?(digits, ~r/^\d{11}$/) -> digits
-      true -> nil
+  defp verified_phone(info) do
+    case info do
+      %{"phone_verified" => true, "phone" => phone} -> normalize_phone(phone)
+      %{"phone_number_verified" => true, "phone_number" => phone} -> normalize_phone(phone)
+      %{"phone_verified" => true, "mobile" => phone} -> normalize_phone(phone)
+      _ -> nil
     end
   end
 
-  defp normalize_phone(_), do: nil
-
-  # 认领要把 PDS 密码换成 rice 保管的随机密码,否则下次 Semi 登录无法 createSession。
-  # 用户原来的密码登录会失效,需要走找回密码。失败时不退回去新建账号,避免又拆出一个号。
-  defp adopt(sub, %Accounts.User{} = user, userinfo) do
-    {:ok, result} =
-      Rice.Repo.transaction(fn ->
-        Accounts.lock_pds_identity(user.did)
-
-        case Accounts.get_link_by_did(user.did) do
-          %{semi_sub: ^sub} = link -> login_existing(link, userinfo)
-          %{} -> {:error, {:adopt, :already_linked}}
-          nil -> adopt_locked(sub, user, userinfo)
-        end
-      end)
-
-    result
+  defp normalize_phone(raw) when is_binary(raw) do
+    case Regex.run(~r/\A(?:\+?86|0086)?(1[3-9][0-9]{9})\z/, String.replace(raw, ~r/[ ()-]/, "")) do
+      [_, phone] -> phone
+      _ -> :invalid
+    end
   end
 
-  defp adopt_locked(sub, user, userinfo) do
-    password = gen_password()
+  defp normalize_phone(_), do: :invalid
 
-    with :ok <- Accounts.require_active_user(user.id),
-         :ok <- pds().update_account_password(user.did, password),
-         {:ok, session} <- pds().create_session(user.did, password),
-         true <- session["did"] == user.did,
+  defp adopt_locked(sub, user, userinfo) do
+    with {:ok, session} <- local_session(user.did),
          {:ok, _} <-
            Accounts.create_link(%{
              semi_sub: sub,
              did: user.did,
              handle: user.handle,
-             account_password_ciphertext: Vault.encrypt(password),
+             account_password_ciphertext: Accounts.SemiLink.local_session_marker(),
              wallet_address: userinfo["wallet_address"]
            }) do
       {:ok, identity(session)}
     else
-      false -> {:error, {:adopt, :identity_mismatch}}
       {:error, reason} -> {:error, {:adopt, reason}}
+    end
+  end
+
+  defp local_session(did) do
+    case pds().create_email_session(did) do
+      {:ok, %{"did" => ^did, "handle" => h, "accessJwt" => a, "refreshJwt" => r} = session}
+      when is_binary(h) and h != "" and is_binary(a) and a != "" and is_binary(r) and r != "" ->
+        {:ok, session}
+
+      _ ->
+        {:error, :session_unavailable}
+    end
+  end
+
+  defp linked_session(link) do
+    if link.account_password_ciphertext == Accounts.SemiLink.local_session_marker() do
+      with %Accounts.User{} = user <- Accounts.get_user_by_did(link.did),
+           :ok <- Accounts.require_active_user(user.id) do
+        local_session(link.did)
+      else
+        _ -> {:error, :forbidden}
+      end
+    else
+      with {:ok, password} <- Vault.decrypt(link.account_password_ciphertext) do
+        pds().create_session(link.did, password)
+      end
     end
   end
 
@@ -243,23 +295,24 @@ defmodule Rice.Bridge do
       Rice.Repo.transaction(fn ->
         Accounts.lock_pds_identity(link.did)
         # A reset may have completed while this request waited for the lock.
-        link = Accounts.get_link_by_did(link.did)
+        sub = link.semi_sub
 
-        with {:ok, password} <- Vault.decrypt(link.account_password_ciphertext),
-             {:ok, session} <- pds().create_session(link.did, password),
+        with %{semi_sub: ^sub} = link <- Accounts.get_link_by_did(link.did),
+             {:ok, session} <- linked_session(link),
              true <- session["did"] == link.did do
           Accounts.update_link_wallet(link, userinfo["wallet_address"])
           {:ok, identity(session)}
         else
           false -> {:error, {:login, :identity_mismatch}}
           {:error, reason} -> {:error, {:login, reason}}
+          _ -> {:error, {:login, :binding_changed}}
         end
       end)
 
     result
   end
 
-  defp provision(sub, userinfo) do
+  defp provision(sub, userinfo, phone) do
     password = gen_password()
     base = handle_base(userinfo, sub)
 
@@ -271,7 +324,14 @@ defmodule Rice.Bridge do
            account_password_ciphertext: Vault.encrypt(password),
            wallet_address: userinfo["wallet_address"]
          },
-         {:ok, _link} <- Accounts.create_link(attrs) do
+         {:ok, _link} <- Accounts.create_link(attrs),
+         {:ok, _} <-
+           Accounts.ensure_user_for_did(%{
+             did: attrs.did,
+             handle: attrs.handle,
+             phone: phone,
+             nickname: display_name(userinfo, attrs.handle)
+           }) do
       {:ok, identity(session)}
     else
       {:error, reason} -> {:error, {:provision, reason}}
