@@ -9,7 +9,12 @@ defmodule Rice.Points.Faucets do
 
   @spec apps(String.t()) :: [map()]
   def apps(owner),
-    do: Repo.all(from a in "faucet_apps", where: a.owner_id == ^owner, select: map(a, ^@fields))
+    do:
+      Repo.all(
+        from a in "faucet_apps",
+          where: a.owner_id == ^owner and not a.generic,
+          select: map(a, ^@fields)
+      )
 
   @spec register(String.t(), map()) :: {:ok, map()} | {:error, term()}
   def register(owner, %{
@@ -21,44 +26,7 @@ defmodule Rice.Points.Faucets do
       when is_binary(point) and is_binary(name) and byte_size(name) in 1..80 and
              is_integer(amount) and is_integer(budget) and amount > 0 and budget >= amount and
              budget <= @max do
-    if Tsid.valid?(point) do
-      Repo.transaction(fn ->
-        payer = unwrap(WalletAccounts.fetch(point, owner))
-        wallet = unwrap(WalletAccounts.create(point, owner, name, "business"))
-        id = Tsid.generate()
-        key = credential()
-
-        row = %{
-          id: id,
-          owner_id: owner,
-          point_id: point,
-          wallet_id: wallet.id,
-          name: String.trim(name),
-          digest: digest(key),
-          budget: budget,
-          amount: amount
-        }
-
-        case Repo.insert_all("faucet_apps", [row], on_conflict: :nothing, log: false) do
-          {0, _} -> Repo.rollback(:already_registered)
-          _ -> :ok
-        end
-
-        unwrap(
-          Points.transfer(%{
-            payer_account_id: payer.id,
-            actor_id: owner,
-            source_app_id: id,
-            idempotency_key: "fund:" <> id,
-            recipients: [%{account_id: wallet.id, amount: budget}]
-          })
-        )
-
-        %{id: id, wallet_id: wallet.id, credential: key}
-      end)
-    else
-      {:error, :invalid_registration}
-    end
+    Rice.Points.AppWallets.open(owner, point, name, budget, amount, %{})
   end
 
   def register(_, _), do: {:error, :invalid_registration}
@@ -74,7 +42,9 @@ defmodule Rice.Points.Faucets do
       end
 
     case Repo.update_all(
-           from(a in "faucet_apps", where: a.id == ^id and a.owner_id == ^owner),
+           from(a in "faucet_apps",
+             where: a.id == ^id and a.owner_id == ^owner and not a.generic
+           ),
            [set: attrs],
            log: false
          ) do
@@ -89,7 +59,7 @@ defmodule Rice.Points.Faucets do
       app =
         Repo.one(
           from(a in "faucet_apps",
-            where: a.id == ^id,
+            where: a.id == ^id and not a.generic,
             select: map(a, ^[:digest | @fields]),
             lock: "FOR UPDATE"
           ),
