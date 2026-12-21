@@ -48,7 +48,9 @@ defmodule Rice.OAuthPosts do
                   key: key,
                   record: record
                 }
-              ], on_conflict: :nothing)
+              ],
+              on_conflict: :nothing
+            )
 
             complete(Repo.one!(q), writer, content)
           end

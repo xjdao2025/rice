@@ -4,7 +4,13 @@ defmodule RiceWeb.Api.PointPaymentAppController do
 
   def index(conn, _params) do
     apps = Payments.apps_for_user(conn.assigns.current_user.id)
-    respond(conn, %{data: Enum.map(apps, &metadata/1)})
+    rice_id = Rice.Points.LegacyCutover.point_id()
+    rice = rice_id && Rice.Repo.get(Rice.Points.Point, rice_id)
+
+    respond(conn, %{
+      data: Enum.map(apps, &metadata/1),
+      rice_point_id: if(match?(%{status: "active"}, rice), do: rice_id)
+    })
   end
 
   def create(conn, %{"point_id" => point_id, "name" => name, "return_url" => return_url})

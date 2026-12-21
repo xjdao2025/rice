@@ -178,24 +178,15 @@ if config_env() == :prod do
     endpoint:
       System.get_env("ALIYUN_GREEN_ENDPOINT") || "https://green-cip.cn-hangzhou.aliyuncs.com"
 
-  config :rice, Rice.Notifications.Smtp,
-    sender_name: System.get_env("SMTP_SENDER_NAME") || "乡建DAO",
-    sender_address: System.get_env("SMTP_SENDER_ADDRESS") || "no-reply@xjdao.xyz"
+  config :rice, Rice.Notifications.Email,
+    sender_name: "乡建DAO",
+    sender_address: System.get_env("RESEND_FROM") || "xj@app.sola.day"
 
-  if (smtp_relay = System.get_env("SMTP_RELAY")) not in [nil, ""] do
-    config :rice, Rice.Mailer,
-      adapter: Swoosh.Adapters.SMTP,
-      relay: smtp_relay,
-      port: String.to_integer(System.get_env("SMTP_PORT") || "587"),
-      username: System.get_env("SMTP_USERNAME"),
-      password: System.get_env("SMTP_PASSWORD"),
-      # StartTls,和 core 的 SecureSocketOptions 默认值一致
-      tls: :always,
-      auth: :always,
-      retries: 1
+  config :rice, Rice.Mailer,
+    adapter: Swoosh.Adapters.Resend,
+    api_key: System.get_env("RESEND_API_KEY")
 
-    config :swoosh, :api_client, Swoosh.ApiClient.Req
-  end
+  config :swoosh, :api_client, Swoosh.ApiClient.Req
 
   # Oban 在生产默认**完全关闭**(不起队列、不起插件 = 不碰数据库),要等
   # priv/repo/migrations 里的 oban 迁移在目标库跑过之后,再设 OBAN_ENABLED=true 打开。

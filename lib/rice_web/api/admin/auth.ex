@@ -36,6 +36,15 @@ defmodule RiceWeb.Api.Admin.Auth do
     end
   end
 
+  @doc "积分资产管理仅允许超级管理员。"
+  def require_superuser(conn, _opts) do
+    case conn.assigns[:current_admin] do
+      %AdminUser{role: "admin"} -> conn
+      %AdminUser{superuser: true} -> conn
+      _ -> deny(conn, :forbidden, :"403")
+    end
+  end
+
   defp deny(conn, status, template) do
     conn
     |> put_status(status)

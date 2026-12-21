@@ -63,20 +63,33 @@ defmodule Rice.Points.Payments do
   def register_for_user(user_id, point_id, name, return_url) do
     if valid_id?(user_id) and valid_id?(point_id) do
       Repo.transaction(fn ->
-        account =
-          Repo.one(
-            from a in Account,
-              join: p in Point,
-              on: p.id == a.point_id,
-              where:
-                a.point_id == ^point_id and a.owner_type == "user" and
-                  a.owner_id == ^user_id and a.status == "active" and p.status == "active",
-              lock: "FOR SHARE"
-          ) || Repo.rollback(:not_found)
+        Repo.one(
+          from p in Point, where: p.id == ^point_id and p.status == "active", lock: "FOR SHARE"
+        ) ||
+          Repo.rollback(:not_found)
 
-        case register_app(name, account.id, return_url) do
-          {:ok, result} -> result
-          {:error, reason} -> Repo.rollback(reason)
+        wallet =
+          if point_id == Rice.Points.LegacyCutover.point_id() do
+            Rice.Points.WalletAccounts.ensure_recipient(point_id, user_id)
+          else
+            Rice.Points.WalletAccounts.fetch(point_id, user_id)
+          end
+
+        with {:ok, %{id: id}} <- wallet,
+             %Account{} = account <-
+               Repo.one(
+                 from a in Account,
+                   where:
+                     a.id == ^id and a.owner_type == "user" and a.owner_id == ^user_id and
+                       a.status == "active",
+                   lock: "FOR SHARE"
+               ) do
+          case register_app(name, account.id, return_url) do
+            {:ok, result} -> result
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        else
+          _ -> Repo.rollback(:not_found)
         end
       end)
     else
@@ -232,8 +245,10 @@ defmodule Rice.Points.Payments do
 
   defp pay!(order, user_id) do
     payer =
-      Repo.get_by(Account, point_id: order.point_id, owner_type: "user", owner_id: user_id) ||
-        Repo.rollback(:wallet_not_found)
+      case Rice.Points.WalletAccounts.fetch(order.point_id, user_id) do
+        {:ok, account} -> account
+        _ -> Repo.rollback(:wallet_not_found)
+      end
 
     if payer.id == order.payee_account_id, do: Repo.rollback(:self_payment)
 

@@ -30,8 +30,8 @@ defmodule RiceWeb.Api.Admin.NodeJSON do
     node
     |> RiceWeb.Api.NodeJSON.embed()
     |> Map.merge(%{
-      grain_balance: node.grain_balance,
-      grain_frozen_balance: node.grain_frozen_balance,
+      grain_balance: elem(Rice.Grains.balances(node), 0),
+      grain_frozen_balance: elem(Rice.Grains.balances(node), 1),
       inserted_at: node.inserted_at
     })
   end

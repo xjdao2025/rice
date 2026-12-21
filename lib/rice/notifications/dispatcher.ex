@@ -2,7 +2,7 @@ defmodule Rice.Notifications.Dispatcher do
   @moduledoc "真实验证码通道；缺少配置明确失败，日志模拟由运行配置显式选择。"
   @behaviour Rice.Notifications
 
-  alias Rice.Notifications.{AliyunSms, Smtp}
+  alias Rice.Notifications.{AliyunSms, Email}
 
   @impl true
   def send_sms(region, phone, text) do
@@ -16,7 +16,7 @@ defmodule Rice.Notifications.Dispatcher do
   @impl true
   def send_email(address, subject, body) do
     if available?("email") do
-      Smtp.send_email(address, subject, body)
+      Email.send_email(address, subject, body)
     else
       {:error, :channel_not_configured}
     end
@@ -35,6 +35,6 @@ defmodule Rice.Notifications.Dispatcher do
 
   def available?("email"),
     do:
-      configured?(Rice.Mailer, [:relay, :username, :password]) and
-        configured?(Smtp, [:sender_address])
+      configured?(Rice.Mailer, [:api_key]) and
+        configured?(Email, [:sender_address])
 end

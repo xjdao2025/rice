@@ -53,6 +53,10 @@ defmodule RiceWeb.Api.NodeJSON do
       from a in Rice.Points.Account,
         join: b in Rice.Points.Balance,
         on: b.account_id == a.id,
+        left_join: d in "point_account_defaults",
+        on:
+          d.point_id == a.point_id and d.owner_type == a.owner_type and d.owner_id == a.owner_id,
+        where: is_nil(d.account_id) or d.account_id == a.id,
         where: a.point_id == ^point_id and a.owner_type == "user" and a.owner_id in ^ids,
         select: {a.owner_id, {b.available, b.held}}
     )

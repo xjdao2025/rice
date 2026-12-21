@@ -84,33 +84,38 @@ defmodule RiceWeb.Api.PasswordControllerTest do
              |> json_response(422)
     end
 
-    # 手机号没注册过与验证码错误必须返回同样的东西,否则这就是一个
-    # "这个号码注册过没有" 的探测接口
-    test "未注册的号码与验证码错误的响应完全一致", %{conn: conn} do
-      seed_code("sms", "86-13800000000")
-      code_for_unknown = seed_code("sms", "86-13911111111")
+    test "验证码错误时不披露号码是否注册" do
+      errors =
+        for phone <- ["13800000000", "13911111111"] do
+          valid = seed_code("sms", "86-" <> phone)
+          invalid = if valid == "000000", do: "111111", else: "000000"
 
-      wrong_code =
-        conn
-        |> post(~p"/api/passwords/reset", %{
-          channel: "sms",
-          phone: "13800000000",
-          code: "000000",
-          password: "newpassword"
-        })
-        |> json_response(422)
+          build_conn()
+          |> post(~p"/api/passwords/reset", %{
+            channel: "sms",
+            phone: phone,
+            code: invalid,
+            password: "newpassword"
+          })
+          |> json_response(422)
+        end
 
-      unknown_user =
-        build_conn()
-        |> post(~p"/api/passwords/reset", %{
-          channel: "sms",
-          phone: "13911111111",
-          code: code_for_unknown,
-          password: "newpassword"
-        })
-        |> json_response(422)
+      assert [error, error] = errors
+      assert %{"errors" => %{"code" => [_]}} = error
+    end
 
-      assert wrong_code == unknown_user
+    test "仅在验证码通过后提示未注册", %{conn: conn} do
+      code = seed_code("sms", "86-13911111111")
+
+      assert %{"errors" => %{"detail" => "未找到绑定此联系方式的账号。如果你是新用户，请先注册。"}} =
+               conn
+               |> post(~p"/api/passwords/reset", %{
+                 channel: "sms",
+                 phone: "13911111111",
+                 code: code,
+                 password: "newpassword"
+               })
+               |> json_response(422)
     end
 
     test "密码太短 422,且不消耗验证码之外的东西", %{conn: conn} do

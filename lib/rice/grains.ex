@@ -518,15 +518,19 @@ defmodule Rice.Grains do
       point_id ->
         type = if is_struct(owner, Node), do: "node", else: "user"
 
-        Repo.one(
-          from account in Rice.Points.Account,
-            join: balance in Rice.Points.Balance,
-            on: balance.account_id == account.id,
-            where:
-              account.point_id == ^point_id and account.owner_type == ^type and
-                account.owner_id == ^owner.id,
-            select: {balance.available, balance.held}
-        ) || {0, 0}
+        case Rice.Points.WalletAccounts.fetch(
+               point_id,
+               if(type == "node", do: {:node, owner.id}, else: owner.id)
+             ) do
+          {:ok, account} ->
+            case Repo.get_by(Rice.Points.Balance, account_id: account.id) do
+              nil -> {0, 0}
+              balance -> {balance.available, balance.held}
+            end
+
+          _ ->
+            {0, 0}
+        end
     end
   end
 
@@ -948,8 +952,14 @@ defmodule Rice.Grains do
   @doc "已发行稻米总量，以发放流水为准。"
   @spec total_granted() :: integer()
   def total_granted do
-    Repo.one(from t in Transfer, where: t.kind == "grant", select: coalesce(sum(t.amount), 0))
-    |> to_integer()
+    case Rice.Points.LegacyCutover.point_id() do
+      nil ->
+        Repo.one(from t in Transfer, where: t.kind == "grant", select: coalesce(sum(t.amount), 0))
+        |> to_integer()
+
+      point_id ->
+        Repo.get_by!(Rice.Points.Issuer, point_id: point_id).issued
+    end
   end
 
   @doc "对账用:全站可用与冻结余额之和应当等于发放总额。"
@@ -960,6 +970,33 @@ defmodule Rice.Grains do
           ok?: boolean()
         }
   def reconcile do
+    case Rice.Points.LegacyCutover.point_id() do
+      nil ->
+        legacy_reconcile()
+
+      point_id ->
+        {available, held} =
+          Repo.one(
+            from a in Rice.Points.Account,
+              join: b in Rice.Points.Balance,
+              on: b.account_id == a.id,
+              where: a.point_id == ^point_id and a.owner_type != "system",
+              select: {coalesce(sum(b.available), 0), coalesce(sum(b.held), 0)}
+          )
+
+        issuer = Repo.get_by!(Rice.Points.Issuer, point_id: point_id)
+        {:ok, audit} = Rice.Points.Queries.reconcile(point_id)
+
+        %{
+          balances: to_integer(available),
+          frozen: to_integer(held),
+          granted: issuer.issued,
+          ok?: audit.ok?
+        }
+    end
+  end
+
+  defp legacy_reconcile do
     # A lifecycle flag must not erase financial liabilities from reconciliation,
     # including balances on accounts retired before the current safeguards.
     {user_balances, user_frozen} = sum_balances(User)

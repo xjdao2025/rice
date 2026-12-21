@@ -20,8 +20,8 @@ defmodule RiceWeb.Api.PointWalletController do
             a.owner_type == "user" and a.owner_id == ^user_id and
               e.bucket == "available" and e.delta > 0 and
               t.kind not in ["legacy_opening", "legacy_opening_hold", "hold_release"],
-          group_by: a.point_id,
-          select: {a.point_id, fragment("sum(?)::text", e.delta)}
+          group_by: a.id,
+          select: {a.id, fragment("sum(?)::text", e.delta)}
       )
       |> Map.new(fn {id, amount} -> {id, String.to_integer(amount)} end)
 
@@ -44,14 +44,19 @@ defmodule RiceWeb.Api.PointWalletController do
           on: p.id == a.point_id,
           left_join: b in Balance,
           on: b.account_id == a.id,
+          left_join: d in "point_account_defaults",
+          on:
+            d.point_id == a.point_id and d.owner_type == a.owner_type and d.owner_id == a.owner_id,
+          where: is_nil(d.account_id) or d.account_id == a.id,
           where: a.owner_type == "user" and a.owner_id == ^user_id,
           order_by: [asc: p.code, asc: p.id],
           select:
-            {p.id, p.code, p.status, a.status, coalesce(b.available, 0), coalesce(b.held, 0)}
+            {a.id, p.id, p.code, p.status, a.status, coalesce(b.available, 0),
+             coalesce(b.held, 0)}
       )
 
     data =
-      Enum.map(wallets, fn {point_id, code, status, wallet_status, available, held} ->
+      Enum.map(wallets, fn {account_id, point_id, code, status, wallet_status, available, held} ->
         %{
           point_id: point_id,
           code: code,
@@ -63,7 +68,7 @@ defmodule RiceWeb.Api.PointWalletController do
           held: Integer.to_string(held),
           earned:
             Integer.to_string(
-              Map.get(earned, point_id, 0) + if(point_id == rice_id, do: legacy_earned, else: 0)
+              Map.get(earned, account_id, 0) + if(point_id == rice_id, do: legacy_earned, else: 0)
             )
         }
       end)

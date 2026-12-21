@@ -153,8 +153,11 @@ defmodule Rice.Points.LegacyHolds do
 
   defp account(point_id, payer) do
     with {:ok, type, id} <- owner(payer),
-         %Account{} = account <-
-           Repo.get_by(Account, point_id: point_id, owner_type: type, owner_id: id) do
+         {:ok, %Account{} = account} <-
+           Rice.Points.WalletAccounts.fetch(
+             point_id,
+             if(type == "node", do: {:node, id}, else: id)
+           ) do
       {:ok, account}
     else
       _ -> {:error, :account_not_found}

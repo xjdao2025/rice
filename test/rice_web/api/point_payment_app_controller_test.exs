@@ -100,5 +100,32 @@ defmodule RiceWeb.Api.PointPaymentAppControllerTest do
     assert Repo.aggregate(PaymentApp, :count) == 1
   end
 
+  test "新用户首次注册时才开通零余额稻米默认钱包，后续应用复用它" do
+    {user, token} = user_with_token()
+    point = Repo.insert!(%Point{issuer_community_id: Tsid.generate(), code: "RICE"})
+    Repo.query!("INSERT INTO point_legacy_cutover (point_id) VALUES ($1)", [point.id])
+    pid = point.id
+
+    assert %{"rice_point_id" => ^pid} =
+             build_conn() |> auth(token) |> get("/api/payment-apps") |> json_response(200)
+
+    assert {:error, :account_not_found} = Rice.Points.WalletAccounts.fetch(pid, user.id)
+
+    create = fn name ->
+      build_conn()
+      |> auth(token)
+      |> post("/api/payment-apps", %{
+        point_id: pid,
+        name: name,
+        return_url: "https://shop.example/return"
+      })
+      |> json_response(201)
+    end
+
+    assert %{"data" => %{"payee_account_id" => id}} = create.("一店")
+    assert %{"data" => %{"payee_account_id" => ^id}} = create.("二店")
+    assert %{available: 0, held: 0} = Repo.get_by!(Rice.Points.Balance, account_id: id)
+  end
+
   defp auth(conn, token), do: put_req_header(conn, "authorization", "Bearer " <> token)
 end

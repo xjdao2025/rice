@@ -28,10 +28,11 @@ defmodule RiceWeb.Api.PasswordController do
       {:error, :weak_password} ->
         conn |> put_status(:unprocessable_entity) |> json(%{errors: %{password: ["密码至少 8 位"]}})
 
-      # 用户不存在与验证码错误返回同样的东西 —— 否则这就是一个
-      # "这个手机号注册过没有"的探测接口
+      # 只有验证码已通过时才提示未找到账号。
       {:error, :user_not_found} ->
-        {:error, :invalid_code}
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{errors: %{detail: "未找到绑定此联系方式的账号。如果你是新用户，请先注册。"}})
 
       {:error, reason} when reason in [:too_many_attempts, :code_expired, :invalid_code] ->
         {:error, reason}
