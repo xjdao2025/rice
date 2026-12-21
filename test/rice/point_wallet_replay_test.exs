@@ -91,6 +91,26 @@ defmodule Rice.PointWalletReplayTest do
     assert LegacySnapshot.audit().ok?
   end
 
+  test "application transfers and remaining-budget refund replay together", c do
+    {:ok, f} =
+      Points.AppWallets.register(c.a.id, %{"name" => "packet", "point_id" => c.p, "budget" => 30})
+
+    {:ok, _} =
+      Points.AppWallets.transfer(f.wallet_id, f.credential, %{
+        "recipient_id" => c.b.id,
+        "amount" => 7,
+        "idempotency_key" => "checkin"
+      })
+
+    assert {:ok, %{refunded: 23}} =
+             Points.AppWallets.manage(f.wallet_id, {:key, f.credential}, :close)
+
+    assert {:ok, :rolled_back} = LegacyCutover.rollback_with_replay(c.p, ids(c.p))
+    assert {93, 0} == Grains.balances(Repo.reload!(c.a))
+    assert {7, 0} == Grains.balances(Repo.reload!(c.b))
+    assert LegacySnapshot.audit().ok?
+  end
+
   test "mixed replay keeps budget frozen and retains wallet, claim and payment identities", c do
     f = faucet(c, 30)
     {:ok, claim} = Faucets.claim(f.id, f.credential, c.b.id)

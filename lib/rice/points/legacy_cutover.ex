@@ -310,21 +310,37 @@ defmodule Rice.Points.LegacyCutover do
   end
 
   defp replay_pair!(
-         %{reference_type: nil, reference_id: nil} = tx,
+         %{reference_type: kind} = tx,
          %{account: %{purpose: "business"} = wallet},
          %{account: %{owner_type: "user", purpose: "personal"} = payee, delta: amount} = credit
        ) do
     app = faucet!(wallet, tx)
     user = payee.owner_id
 
-    claim =
-      Repo.exists?(
-        from c in "faucet_claims",
-          where: c.app_id == ^app.id and c.user_id == ^user and c.transaction_id == ^tx.id
-      )
+    valid =
+      case kind do
+        nil ->
+          is_nil(tx.reference_id) and amount == app.amount and
+            tx.idempotency_key == "claim:" <> user and
+            Repo.exists?(
+              from c in "faucet_claims",
+                where: c.app_id == ^app.id and c.user_id == ^user and c.transaction_id == ^tx.id
+            )
 
-    unless claim and amount == app.amount and tx.idempotency_key == "claim:" <> user,
-      do: unsupported!()
+        "app_wallet" ->
+          app.generic and tx.source_app_id == app.id and tx.reference_id == user and
+            tx.idempotency_scope == wallet.id
+
+        "app_refund" ->
+          app.generic and app.closed and tx.source_app_id == app.id and tx.reference_id == app.id and
+            tx.idempotency_scope == wallet.id and user == app.owner_id and amount == app.refunded and
+            tx.idempotency_key == "_refund:" <> app.id
+
+        _ ->
+          false
+      end
+
+    unless valid, do: unsupported!()
 
     uri = faucet_uri(app)
     outcome = uri <> "/" <> tx.id
@@ -357,7 +373,7 @@ defmodule Rice.Points.LegacyCutover do
         from_user_id: app.owner_id,
         to_user_id: user,
         amount: amount,
-        memo: "Faucet 领取",
+        memo: if(kind == "app_wallet", do: "应用钱包发放", else: "Faucet 领取"),
         subject_uri: outcome,
         request_id: "faucet:" <> tx.id
       })
@@ -411,7 +427,8 @@ defmodule Rice.Points.LegacyCutover do
       Repo.one(
         from a in "faucet_apps",
           where: a.wallet_id == ^wallet.id and a.point_id == ^tx.point_id,
-          select: map(a, [:id, :owner_id, :budget, :distributed, :amount])
+          select:
+            map(a, [:id, :owner_id, :budget, :distributed, :amount, :generic, :closed, :refunded])
       )
 
     unless app && wallet.owner_type == "user" && app.owner_id == wallet.owner_id &&
@@ -421,7 +438,7 @@ defmodule Rice.Points.LegacyCutover do
              from b in Rice.Points.Balance,
                where:
                  b.account_id == ^wallet.id and b.held == 0 and
-                   b.available == ^(app.budget - app.distributed)
+                   b.available == ^(app.budget - app.distributed - app.refunded)
            ),
            do: Repo.rollback(:rollback_reconciliation_failed)
 

@@ -264,6 +264,9 @@ defmodule RiceWeb.Router do
   scope "/v1", RiceWeb.Api do
     pipe_through :point_app_api
 
+    get "/app-wallets/current", AppWalletController, :current
+    post "/app-wallets/:wallet/transfers", AppWalletController, :transfer
+    post "/app-wallets/:wallet/close", AppWalletController, :close
     post "/faucet-apps/:id/claims", FaucetController, :claim
     post "/payment-intents", PointPaymentController, :create
     get "/payment-intents/:id", PointPaymentController, :show
@@ -294,6 +297,11 @@ defmodule RiceWeb.Router do
     get "/point-wallets/:point_id/transactions", PointWalletTransferController, :index
     post "/point-wallets/:point_id/transfers", PointWalletTransferController, :create
 
+    get "/app-wallets", AppWalletController, :index
+    post "/app-wallets", AppWalletController, :create
+    post "/app-wallets/:wallet/rotate", AppWalletController, :rotate
+    post "/app-wallets/:wallet/pause", AppWalletController, :pause
+    post "/app-wallets/:wallet/close", AppWalletController, :owner_close
     get "/faucet-apps", FaucetController, :index
     post "/faucet-apps", FaucetController, :create
     post "/faucet-apps/:id/rotate", FaucetController, :rotate
