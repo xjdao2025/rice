@@ -19,9 +19,32 @@ defmodule Rice.PDS do
         System.get_env("RICE_EMAIL_LOGIN_PDS_URL") || base_url()
       )
 
-    if is_binary(secret) and byte_size(secret) >= 64 and is_binary(url) and
-         Regex.match?(~r|\Ahttp://127[.]0[.]0[.]1:[0-9]{1,5}\z|, url),
-       do: {secret, url}
+    if is_binary(secret) and byte_size(secret) >= 64 and is_binary(url) and local_service?(url),
+      do: {secret, url}
+  end
+
+  # Never send the short-lived assertion to a remote URL, even when a private
+  # network address is configured. Some PDS instances bind only to the host LAN IP.
+  defp local_service?(url) do
+    with [_, host, port] <- Regex.run(~r|\Ahttp://([0-9.]+):([0-9]{1,5})\z|, url),
+         true <- String.to_integer(port) in 1..65535,
+         {:ok, ip} <- :inet.parse_strict_address(String.to_charlist(host)) do
+      case ip do
+        {127, 0, 0, 1} ->
+          true
+
+        {10, _, _, _} ->
+          case :inet.getif() do
+            {:ok, interfaces} -> Enum.any?(interfaces, fn {addr, _, _} -> addr == ip end)
+            _ -> false
+          end
+
+        _ ->
+          false
+      end
+    else
+      _ -> false
+    end
   end
 
   @spec email_login_enabled?() :: boolean()
@@ -41,6 +64,7 @@ defmodule Rice.PDS do
          {:ok, %{status: 200, body: %{"did" => ^did} = session}} <-
            Req.post(url <> "/internal/rice-email-session",
              auth: {:bearer, proof},
+             headers: [{"x-forwarded-proto", "https"}],
              json: %{},
              redirect: false,
              retry: false,

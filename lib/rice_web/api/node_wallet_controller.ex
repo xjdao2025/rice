@@ -7,7 +7,22 @@ defmodule RiceWeb.Api.NodeWalletController do
   def show(conn, %{"node_id" => id} = params) do
     with {:ok, node} <- Community.fetch_node(id),
          :ok <- authorize(node, conn.assigns.current_user) do
-      json(conn, %{data: Grains.wallet(node, params)})
+      case params["view"] do
+        "summary" ->
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> json(%{data: Grains.wallet_summary(node)})
+
+        "balance" ->
+          {balance, frozen} = Grains.balances(node)
+
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> json(%{data: %{balance: balance, frozen: frozen}})
+
+        _ ->
+          json(conn, %{data: Grains.wallet(node, params)})
+      end
     end
   end
 

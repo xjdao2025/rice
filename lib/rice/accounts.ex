@@ -688,7 +688,14 @@ defmodule Rice.Accounts do
   # ── 登录 ────────────────────────────────────────────────────────────────
 
   defp email_user(email) do
-    unless String.ends_with?(email, "@" <> String.downcase(Rice.PDS.email_domain())) do
+    # Restored databases retain synthetic addresses issued by the other PDS.
+    reserved = [
+      "@" <> String.downcase(Rice.PDS.email_domain()),
+      "@web5.xjdao.xyz",
+      "@web5.xjdao.net"
+    ]
+
+    unless String.ends_with?(email, reserved) do
       Repo.one(from u in enabled_users(), where: fragment("lower(?)", u.email) == ^email)
     end
   end

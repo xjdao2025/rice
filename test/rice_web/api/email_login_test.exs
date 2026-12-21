@@ -70,6 +70,16 @@ defmodule RiceWeb.Api.EmailLoginTest do
              Rice.Accounts.send_verification_code("email", @email, "login")
   end
 
+  test "never delivers login codes to migrated PDS placeholders" do
+    for domain <- ~w(web5.xjdao.xyz web5.xjdao.net) do
+      email = "restored@" <> domain
+      user_fixture(%{email: email})
+
+      assert {:ok, %{purpose: "login:none"}} =
+               Rice.Accounts.send_verification_code("email", email, "login")
+    end
+  end
+
   test "locks out guesses", %{conn: conn} do
     code = send_code(conn)
     wrong = if code == "123456", do: "234567", else: "123456"

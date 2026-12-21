@@ -2,6 +2,33 @@ defmodule RiceWeb.Api.CommunityWalletTest do
   use RiceWeb.ConnCase, async: true
   alias Rice.Grains
 
+  test "balance-only view preserves authorization and skips history" do
+    {owner, token} = user_with_token()
+    {_, other} = user_with_token()
+    node = node_fixture(%{user_id: owner.id})
+    {:ok, _} = Grains.grant(owner, 100)
+    {:ok, _} = Grains.fund_node(owner, node, 40, "test-summary")
+    node_path = "/api/nodes/#{node.id}/wallet?view=balance"
+    assert build_conn() |> authed(other) |> get(node_path) |> json_response(403)
+
+    for {path, amount} <- [{node_path, 40}, {"/api/wallet?view=balance", 60}] do
+      summary =
+        build_conn()
+        |> authed(token)
+        |> get(String.replace(path, "view=balance", "view=summary"))
+        |> json_response(200)
+
+      full =
+        build_conn() |> authed(token) |> get(hd(String.split(path, "?"))) |> json_response(200)
+
+      assert summary["data"] == Map.take(full["data"], ~w(balance frozen earned))
+      assert build_conn() |> get(path) |> json_response(401)
+      conn = build_conn() |> authed(token) |> get(path)
+      assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+      assert json_response(conn, 200) == %{"data" => %{"balance" => amount, "frozen" => 0}}
+    end
+  end
+
   test "社区账户独立，谁都能转入且幂等，错误金额不改写" do
     {owner, token} = user_with_token()
     {_other, other_token} = user_with_token()
