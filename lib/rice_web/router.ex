@@ -18,6 +18,11 @@ defmodule RiceWeb.Router do
     plug :fetch_current_user
   end
 
+  # Semi 服务端到服务端桥：只认 HMAC 签名，不走用户令牌。
+  pipeline :semi_bridge do
+    plug :accepts, ["json"]
+  end
+
   pipeline :api_authenticated do
     plug :require_authenticated_user
   end
@@ -64,6 +69,13 @@ defmodule RiceWeb.Router do
     get "/session/:ticket", SemiAuthController, :session
     get "/auth/semi/session/:ticket", SemiAuthController, :session
     get "/auth/semi/options", SemiAuthController, :options
+  end
+
+  # Semi ↔ Rice 只读桥（S2S），不走用户会话。
+  scope "/api/semi", RiceWeb.Api do
+    pipe_through :semi_bridge
+
+    post "/wallet", SemiBridgeController, :wallet
   end
 
   # 从 xiangjiandao-core 迁过来的业务接口。REST + HTTP 状态码,不套

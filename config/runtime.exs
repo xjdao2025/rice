@@ -108,6 +108,17 @@ case System.get_env("RICE_LINK_ENC_KEY") do
   b64 -> config :rice, Rice.Vault, key: Base.decode64!(b64)
 end
 
+# Semi ↔ Rice S2S 桥的 HMAC 共享密钥。两边配同一个值；
+# PREVIOUS 用于密钥轮换期间继续接受旧签名。
+semi_bridge_secret = System.get_env("RICE_SEMI_BRIDGE_SECRET")
+semi_bridge_previous = System.get_env("RICE_SEMI_BRIDGE_SECRET_PREVIOUS")
+
+if semi_bridge_secret not in [nil, ""] or semi_bridge_previous not in [nil, ""] do
+  config :rice, :semi_bridge,
+    secret: semi_bridge_secret,
+    previous_secret: semi_bridge_previous
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

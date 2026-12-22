@@ -38,6 +38,8 @@ tickets. No new login framework or runtime fake-success fallback is introduced.
 | `HANDOFF_URL` | Frontend `https://<host>/semi-callback` |
 | `HANDOFF_ALLOWED_ORIGIN` | Frontend origin |
 | `RICE_LINK_ENC_KEY` | Base64-encoded 32-byte encryption key; keep the original key with existing `semi_links` |
+| `RICE_SEMI_BRIDGE_SECRET` | Shared HMAC secret for the Semi ↔ Rice S2S wallet endpoint; must match `RICE_BRIDGE_SECRET` on semi-backend |
+| `RICE_SEMI_BRIDGE_SECRET_PREVIOUS` | Optional previous secret accepted during rotation |
 | `PDS_BASE_URL`, `PDS_PUBLIC_URL`, `PDS_HANDLE_DOMAIN`, `PDS_EMAIL_DOMAIN` | Internal PDS endpoint, public endpoint, handle and provisioning email domains |
 
 `GET /auth/semi/options` exposes availability flags and handle domain, never secrets.

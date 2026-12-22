@@ -46,6 +46,7 @@ defmodule RiceWeb.Endpoint do
   plug Plug.Parsers,
     parsers: [:urlencoded, {:multipart, length: 21 * 1024 * 1024}, :json],
     pass: ["*/*"],
+    body_reader: {RiceWeb.BodyReader, :read_body, []},
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride
