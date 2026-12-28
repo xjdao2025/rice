@@ -21,6 +21,7 @@ defmodule RiceWeb.Api.FallbackController do
     account_has_balance: {:conflict, %{detail: "账号仍有可用或冻结稻米，请先结清后再注销"}},
     account_has_responsibilities: {:conflict, %{detail: "账号仍有节点管理职责或未完成的任务、活动，请先处理后再注销"}},
     too_many_requests: {:too_many_requests, %{detail: "操作太频繁，请稍后再试"}},
+    invalid_checkin: {:unprocessable_entity, %{detail: "签到码无效或已过期，请重新扫码"}},
     capacity_full: {:conflict, %{detail: "人数已满，暂无可用名额"}},
     no_result_submitted: {:conflict, %{detail: "承做人未提交成果"}},
     grain_reservation_missing: {:conflict, %{detail: "资金记录暂时无法处理，本次操作未生效"}},

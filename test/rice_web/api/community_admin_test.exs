@@ -250,6 +250,7 @@ defmodule RiceWeb.Api.CommunityAdminTest do
             location: "社区",
             capacity: 3,
             fee_amount: 0,
+            auto_approve: false,
             application_deadline: DateTime.add(now, 1800),
             starts_at: DateTime.add(now, 3600),
             ends_at: DateTime.add(now, 7200)

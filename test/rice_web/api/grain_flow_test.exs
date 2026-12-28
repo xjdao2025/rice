@@ -335,6 +335,7 @@ defmodule RiceWeb.Api.GrainFlowTest do
         fee_amount: 30,
         capacity: 2,
         client_request_id: "grain-event",
+        auto_approve: false,
         application_deadline: DateTime.add(now, 1800),
         starts_at: DateTime.add(now, 3600),
         ends_at: DateTime.add(now, 7200)

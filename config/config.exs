@@ -86,7 +86,10 @@ config :logger, :default_formatter,
   metadata: [:request_id]
 
 # Use Jason for JSON parsing in Phoenix
-config :phoenix, :filter_parameters, ~w(password token secret code verifier ticket request)
+config :phoenix,
+       :filter_parameters,
+       ~w(password token secret code verifier ticket request meeting_url)
+
 config :phoenix, :json_library, Jason
 
 # Import environment specific config. This must remain at the bottom

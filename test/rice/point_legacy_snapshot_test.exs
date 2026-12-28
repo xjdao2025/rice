@@ -301,6 +301,7 @@ defmodule Rice.PointLegacySnapshotTest do
                location: "活动室",
                fee_amount: 20,
                capacity: 1,
+               auto_approve: false,
                application_deadline: DateTime.add(now, 1800),
                starts_at: DateTime.add(now, 3600),
                ends_at: DateTime.add(now, 7200)

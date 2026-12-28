@@ -357,6 +357,7 @@ defmodule RiceWeb.Router do
     post "/events/:event_id/publish", EventController, :publish
     post "/events/:event_id/cancel", EventController, :cancel
     post "/events/:event_id/finish", EventController, :finish
+    post "/events/:event_id/checkin", EventController, :checkin
     post "/events/:event_id/applications", EventController, :apply
     post "/events/:event_id/applications/:application_id/approve", EventController, :approve
     post "/events/:event_id/applications/:application_id/reject", EventController, :reject
