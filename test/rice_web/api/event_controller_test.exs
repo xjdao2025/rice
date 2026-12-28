@@ -2,6 +2,72 @@ defmodule RiceWeb.Api.EventControllerTest do
   use RiceWeb.ConnCase, async: true
   alias Rice.{Events, Repo}
 
+  test "免审核报名后才可参会，本期签到码只发给组织者" do
+    {host, host_token} = user_with_token()
+    {first, first_token} = user_with_token()
+    {second, second_token} = user_with_token()
+    node = node_fixture(%{user_id: host.id})
+    for user <- [first, second], do: Rice.Grains.grant(user, 50)
+    now = DateTime.utc_now()
+
+    attrs = %{
+      organizer_contact: "社区服务台",
+      node_id: node.id,
+      title: "公共客厅修理",
+      description: "一起修好木凳",
+      location: "公共客厅",
+      fee_amount: 0,
+      capacity: 1,
+      client_request_id: "publish-#{System.unique_integer([:positive])}",
+      meeting_url: "https://meeting.tencent.com/dm/example",
+      application_deadline: DateTime.add(now, 1800),
+      starts_at: DateTime.add(now, 3600),
+      ends_at: DateTime.add(now, 7200)
+    }
+
+    %{"data" => %{"id" => id}} =
+      build_conn() |> authed(host_token) |> post(~p"/api/events", attrs) |> json_response(201)
+
+    path = "/api/events/#{id}"
+
+    get_detail = fn token ->
+      (build_conn() |> authed(token) |> get(path) |> json_response(200))["data"]
+    end
+
+    refute get_detail.(second_token)["meeting_url"]
+
+    joined =
+      (build_conn()
+       |> authed(first_token)
+       |> post(path <> "/applications", %{contact: "测试联系方式", reason: "参加活动"})
+       |> json_response(200))["data"]
+
+    assert joined["meeting_url"] == attrs.meeting_url
+    assert joined["my_application"]["status"] == "approved"
+    refute get_detail.(host_token)["checkin_code"]
+
+    Repo.update_all(Events.Event,
+      set: [starts_at: DateTime.add(now, -60), application_deadline: DateTime.add(now, -120)]
+    )
+
+    code = get_detail.(host_token)["checkin_code"]
+    assert is_binary(code)
+    refute get_detail.(first_token)["checkin_code"]
+
+    check = fn value, status ->
+      (build_conn()
+       |> authed(first_token)
+       |> post(path <> "/checkin", %{code: value})
+       |> json_response(status))["data"]
+    end
+
+    check.("invalid", 422)
+    at = check.(code, 200)["my_application"]["checked_in_at"]
+    assert is_binary(at)
+    assert check.(code, 200)["my_application"]["checked_in_at"] == at
+    assert hd(get_detail.(host_token)["applications"])["checked_in_at"] == at
+  end
+
   test "API 提供真实候选管理、私人申请和本人回访", %{conn: conn} do
     {host, host_token} = user_with_token()
     {first, first_token} = user_with_token()
@@ -19,6 +85,7 @@ defmodule RiceWeb.Api.EventControllerTest do
       fee_amount: 20,
       capacity: 1,
       client_request_id: "publish-#{System.unique_integer([:positive])}",
+      auto_approve: false,
       application_deadline: DateTime.add(now, 1800),
       starts_at: DateTime.add(now, 3600),
       ends_at: DateTime.add(now, 7200)
@@ -149,6 +216,7 @@ defmodule RiceWeb.Api.EventControllerTest do
         location: "社区",
         fee_amount: 20,
         capacity: 1,
+        auto_approve: false,
         application_deadline: DateTime.add(now, 1800),
         starts_at: DateTime.add(now, 3600),
         ends_at: DateTime.add(now, 7200)
@@ -218,6 +286,7 @@ defmodule RiceWeb.Api.EventControllerTest do
         location: "地点",
         capacity: 1,
         client_request_id: title,
+        auto_approve: false,
         application_deadline: DateTime.add(now, 1800),
         starts_at: DateTime.add(now, 3600),
         ends_at: DateTime.add(now, 7200)
@@ -299,6 +368,7 @@ defmodule RiceWeb.Api.EventControllerTest do
       fee_amount: 20,
       capacity: 1,
       client_request_id: "superuser-event-#{System.unique_integer([:positive])}",
+      auto_approve: false,
       application_deadline: DateTime.add(now, 1800),
       starts_at: DateTime.add(now, 3600),
       ends_at: DateTime.add(now, 7200)

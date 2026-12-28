@@ -253,6 +253,11 @@ defmodule Rice.Events do
          do: Changeset.add_error(changeset, :application_deadline, "报名截止时间必须在将来"),
          else: changeset
 
+    changeset =
+      if !reopening? and Changeset.changed?(changeset, :auto_approve),
+        do: Changeset.add_error(changeset, :auto_approve, "已发布活动不能修改审核方式"),
+        else: changeset
+
     unwrap!(Changeset.apply_action(changeset, :update))
 
     if event.status in ["open", "in_progress"] do
@@ -307,6 +312,7 @@ defmodule Rice.Events do
       "starts_at" => event.starts_at,
       "ends_at" => event.ends_at,
       "fee_amount" => event.fee_amount,
+      "auto_approve" => event.auto_approve,
       "capacity" => event.capacity,
       "round" => event.round,
       "settlement_node_id" => event.settlement_node_id,
@@ -372,6 +378,7 @@ defmodule Rice.Events do
                   round: current.round,
                   fee_amount: current.fee_amount,
                   settlement_node_id: current.settlement_node_id,
+                  status: if(current.auto_approve, do: "approved", else: "pending"),
                   payment_status: if(current.fee_amount > 0, do: "reserved", else: "none")
                 },
                 attrs
@@ -385,7 +392,7 @@ defmodule Rice.Events do
               Grains.reserve_business(Repo, user.id, application.fee_amount, subject(application))
             )
 
-        record!(current, user.id, application.id, "applied", nil, "pending")
+        record!(current, user.id, application.id, "applied", nil, application.status)
 
         managers =
           if current.settlement_node_id,
@@ -394,11 +401,60 @@ defmodule Rice.Events do
 
         Enum.each(
           managers,
-          &notify!(current, &1, user.id, "event_application_created", "有新的活动申请")
+          &notify!(
+            current,
+            &1,
+            user.id,
+            "event_application_created",
+            if(current.auto_approve, do: "有人报名成功", else: "有新的活动申请")
+          )
         )
 
         current
       end
+    end)
+  end
+
+  @spec checkin_code(Event.t(), User.t() | nil) :: String.t() | nil
+  def checkin_code(event, user) do
+    if can_manage?(event, user) and checking_in?(event, DateTime.utc_now()) do
+      Phoenix.Token.sign(RiceWeb.Endpoint, "event-checkin-v1", {event.id, event.round})
+    end
+  end
+
+  defp checking_in?(event, now) do
+    event.status in ["open", "in_progress"] and not before?(now, event.starts_at) and
+      before?(now, event.ends_at)
+  end
+
+  @spec checkin(User.t(), Event.t(), term()) ::
+          result(:not_found | :forbidden | :conflict | :invalid_checkin)
+  def checkin(user, event, code) do
+    with_event(event.id, user, fn current ->
+      now = DateTime.utc_now()
+      require!(checking_in?(current, now))
+
+      require!(
+        is_binary(code) and byte_size(code) <= 512 and
+          Phoenix.Token.verify(RiceWeb.Endpoint, "event-checkin-v1", code, max_age: 600) ==
+            {:ok, {current.id, current.round}},
+        :invalid_checkin
+      )
+
+      app =
+        Repo.get_by(Application,
+          event_id: current.id,
+          round: current.round,
+          user_id: user.id,
+          status: "approved"
+        ) || Repo.rollback(:forbidden)
+
+      unless app.checked_in_at do
+        unwrap!(Repo.update(Changeset.change(app, checked_in_at: now)))
+        record!(current, user.id, app.id, "checked_in", "approved", "approved")
+      end
+
+      current
     end)
   end
 

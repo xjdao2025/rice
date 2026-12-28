@@ -38,6 +38,17 @@ defmodule RiceWeb.Api.EventJSON do
     %{
       id: event.id,
       title: event.title,
+      auto_approve: event.auto_approve,
+      has_meeting: not is_nil(event.meeting_url),
+      meeting_url:
+        if(
+          (manage? and (detail? or event.status == "draft")) or
+            (detail? and event.status in ["open", "in_progress"] and
+               match?(%{status: "approved"}, own) and
+               DateTime.before?(DateTime.utc_now(), event.ends_at)),
+          do: event.meeting_url
+        ),
+      checkin_code: if(detail? and manage?, do: Events.checkin_code(event, user)),
       description: event.description,
       organizer_contact: event.organizer_contact,
       settlement_node_id: event.settlement_node_id,
@@ -90,6 +101,7 @@ defmodule RiceWeb.Api.EventJSON do
         id: item.id,
         user: UserJSON.public(item.user),
         reason: item.reason,
+        checked_in_at: item.checked_in_at,
         status: item.status,
         payment_status: item.payment_status,
         fee_amount: item.fee_amount,

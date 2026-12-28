@@ -33,6 +33,9 @@ defmodule RiceWeb.Api.EventController do
   def apply(conn, %{"event_id" => id} = params),
     do: change(conn, id, &Events.apply(&1, &2, params))
 
+  def checkin(conn, %{"event_id" => id} = params),
+    do: change(conn, id, &Events.checkin(&1, &2, params["code"]))
+
   def approve(conn, %{"event_id" => id, "application_id" => application_id}),
     do: change(conn, id, &Events.approve_application(&1, &2, application_id))
 

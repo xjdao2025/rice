@@ -3,6 +3,7 @@ defmodule Rice.Events.Application do
   use Rice.Schema
 
   schema "event_applications" do
+    field :checked_in_at, :utc_datetime_usec
     field :reason, :string, default: ""
     field(:contact, :string)
     field :status, :string, default: "pending"

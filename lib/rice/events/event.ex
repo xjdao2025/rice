@@ -6,6 +6,8 @@ defmodule Rice.Events.Event do
     field :title, :string
     field :description, :string
     field :organizer_contact, :string
+    field :auto_approve, :boolean, default: true
+    field :meeting_url, :string, redact: true
     field :location, :string
     field :status, :string, default: "draft"
     field :round, :integer, default: 1
@@ -34,6 +36,8 @@ defmodule Rice.Events.Event do
       :description,
       :organizer_contact,
       :location,
+      :auto_approve,
+      :meeting_url,
       :application_deadline,
       :starts_at,
       :ends_at,
@@ -51,6 +55,19 @@ defmodule Rice.Events.Event do
       :node_id,
       :creator_id
     ])
+    |> validate_required([:auto_approve])
+    |> update_change(:meeting_url, &trim/1)
+    |> validate_length(:meeting_url, max: 2048)
+    |> validate_change(:meeting_url, fn field, value ->
+      case URI.new(value) do
+        {:ok, %URI{scheme: "https", host: host, userinfo: nil}}
+        when is_binary(host) and host != "" ->
+          []
+
+        _ ->
+          [{field, "请填写有效的 HTTPS 参会链接"}]
+      end
+    end)
     |> update_change(:title, &trim/1)
     |> update_change(:description, &trim/1)
     |> update_change(:organizer_contact, &trim/1)

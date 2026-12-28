@@ -730,11 +730,95 @@ defmodule Rice.EventsTest do
            )
   end
 
+  test "默认免审核立即占位，重复不多扣，链接仅本期已通过及主办人可见", ctx do
+    link = "https://meeting.tencent.com/dm/example?pwd=private"
+
+    {:ok, event} =
+      Events.create_event(
+        ctx.host,
+        attrs(ctx.node, %{meeting_url: link}) |> Map.delete(:auto_approve)
+      )
+
+    assert event.auto_approve
+    assert {:ok, event} = Events.apply(ctx.first, event, %{contact: "123"})
+    assert application(event, ctx.first).status == "approved"
+    assert {:ok, _} = Events.apply(ctx.first, event, %{contact: "123"})
+    assert balances(ctx.first) == {80, 20}
+    assert {:error, :capacity_full} = Events.apply(ctx.second, event, %{contact: "456"})
+    assert balances(ctx.second) == {100, 0}
+
+    for viewer <- [ctx.first, ctx.host],
+        do:
+          assert(
+            RiceWeb.Api.EventJSON.show(%{event: event, current_user: viewer}).data.meeting_url ==
+              link
+          )
+
+    for viewer <- [nil, ctx.second],
+        do:
+          refute(
+            Jason.encode!(RiceWeb.Api.EventJSON.show(%{event: event, current_user: viewer})) =~
+              link
+          )
+
+    assert {:ok, removed} =
+             Events.remove_application(ctx.host, event, application(event, ctx.first).id)
+
+    refute RiceWeb.Api.EventJSON.show(%{event: removed, current_user: ctx.first}).data.meeting_url
+    assert balances(ctx.first) == {100, 0}
+    assert {:error, _} = Events.update_event(ctx.host, event, %{auto_approve: false})
+
+    assert {:error, _} =
+             Events.update_event(ctx.host, event, %{meeting_url: "javascript:alert(1)"})
+  end
+
+  test "人工审核后才能入会，本期签到限活动期间且只记录一次", ctx do
+    event = event!(ctx, %{meeting_url: "https://meeting.tencent.com/dm/example", fee_amount: 0})
+    {:ok, event} = Events.apply(ctx.first, event, %{contact: "123"})
+    refute RiceWeb.Api.EventJSON.show(%{event: event, current_user: ctx.first}).data.meeting_url
+    {:ok, event} = Events.approve_application(ctx.host, event, application(event, ctx.first).id)
+    assert RiceWeb.Api.EventJSON.show(%{event: event, current_user: ctx.first}).data.meeting_url
+    refute Events.checkin_code(event, ctx.host)
+    assert {:error, :conflict} = Events.checkin(ctx.first, event, "test")
+    now = DateTime.utc_now()
+
+    Repo.update_all(from(e in Event, where: e.id == ^event.id),
+      set: [application_deadline: DateTime.add(now, -120), starts_at: DateTime.add(now, -60)]
+    )
+
+    {:ok, event} = Events.fetch_event(event.id, ctx.host)
+    code = Events.checkin_code(event, ctx.host)
+    assert is_binary(code)
+    refute Events.checkin_code(event, ctx.first)
+    assert {:error, :forbidden} = Events.checkin(ctx.second, event, code)
+
+    for invalid <- [
+          "bad",
+          nil,
+          Events.checkin_code(%{event | round: event.round + 1}, ctx.host),
+          Events.checkin_code(%{event | id: ctx.node.id}, ctx.host)
+        ] do
+      assert {:error, :invalid_checkin} = Events.checkin(ctx.first, event, invalid)
+    end
+
+    {:ok, first} = Events.checkin(ctx.first, event, code)
+    {:ok, again} = Events.checkin(ctx.first, event, code)
+    assert application(first, ctx.first).checked_in_at
+
+    assert application(first, ctx.first).checked_in_at ==
+             application(again, ctx.first).checked_in_at
+
+    assert Enum.count(again.history, &(&1.action == "checked_in")) == 1
+    age_event!(event)
+    assert {:error, :conflict} = Events.checkin(ctx.first, event, code)
+  end
+
   defp attrs(node, extra \\ %{}) do
     now = DateTime.utc_now()
 
     Map.merge(
       %{
+        auto_approve: false,
         organizer_contact: "社区服务台",
         node_id: node.id,
         client_request_id: "event-#{System.unique_integer([:positive])}",
